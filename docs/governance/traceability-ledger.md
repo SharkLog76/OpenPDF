@@ -19,6 +19,7 @@ Ce registre consigne chronologiquement l'ensemble des demandes utilisateurs exé
 | **REQ-20261114-09** | 2026-11-14 | Système de détection automatique des mises à jour (GitHub Releases), notification in-app, publication release v0.1.2 et mémorisation du cycle de release | COMPLÉTÉ | `d861bbc` | `src/domain/updater.ts`, `src/application/updater/`, `src/adapters/ui/`, `src-tauri/`, `package.json`, `CHANGELOG.md`, `AGENTS.md` |
 | **REQ-20261207-01** | 2026-12-07 | Correction du rendu des pages PDF compressées CCITTFax/JBIG2/JPEG2000 (WASM/CMaps/Polices PDF.js), virtualisation des vignettes/pages et release v0.1.3 | COMPLÉTÉ | `d67499f` | `vite.config.ts`, `src/providers/renderer/pdfJsRenderer.ts`, `src/adapters/ui/components/PdfPageCanvas.tsx`, `src/adapters/ui/components/LeftSidebar.tsx`, `tests/`, `docs/`, `package.json`, `CHANGELOG.md`, `src-tauri/` |
 | **REQ-20261207-02** | 2026-12-07 | Injection dynamique de la version applicative dans `UpdateCheckService` (suppression version figée `0.1.2`) et release v0.1.4 | COMPLÉTÉ | `fdba1cc` | `vite.config.ts`, `src/application/updater/UpdateCheckService.ts`, `tests/updater.test.ts`, `package.json`, `CHANGELOG.md`, `src-tauri/`, `docs/governance/traceability-ledger.md` |
+| **REQ-20261207-03** | 2026-12-07 | Mise à niveau Tauri `2.13.0` / `glib 0.22.11` (résolution alerte sécurité Dependabot #1) et release v0.1.5 | COMPLÉTÉ | `282b46e` | `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `.github/dependabot.yml`, `package.json`, `src-tauri/tauri.conf.json`, `CHANGELOG.md`, `docs/governance/traceability-ledger.md` |
 
 ---
 
@@ -297,4 +298,25 @@ Ce registre consigne chronologiquement l'ensemble des demandes utilisateurs exé
 - **Résultat de Vérification** :
   - `npm.cmd test`, `npm.cmd run build` (`tsc --noEmit && vite build`) et `cargo test --manifest-path src-tauri/Cargo.toml` validés après la dernière modification.
   - Vérification de la publication effective de `v0.1.3` (`OpenPDF_0.1.3_x64-setup.exe`, `OpenPDF_0.1.3_x64_en-US.msi`, `checksums-sha256.txt`) et déclenchement de la release `v0.1.4`.
+- **Statut** : **COMPLÉTÉ**
+
+---
+
+### REQ-20261207-03 : Mise à niveau Tauri `2.13.0` & Résolution de l'alerte sécurité `glib` (Release v0.1.5)
+- **Demandeur** : Utilisateur
+- **Date** : 07/12/2026 06:45
+- **Besoin** :
+  1. Mettre à jour Tauri vers `2.13.0` (`tao 0.38.0`, `wry 0.58.2`, `gtk 0.19.0`, `webkit2gtk 3.1.0`) afin de passer `glib` de `0.18.5` à `0.22.11` et résoudre définitivement l'alerte Dependabot `glib::VariantStrIter` (`>= 0.15.0, < 0.20.0`).
+  2. Nettoyer l'exclusion `glib >= 0.19.0` dans `.github/dependabot.yml`.
+- **Périmètre & Fichiers** :
+  - `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`
+  - `.github/dependabot.yml`
+  - `package.json`, `src-tauri/tauri.conf.json`, `CHANGELOG.md`, `docs/governance/traceability-ledger.md`
+- **Point de Restauration / Réversibilité** :
+  - Commit de référence (`BASE_COMMIT`) : `282b46e`
+  - Commande de rollback si nécessaire : `git reset --hard 282b46e` (ou `git revert HEAD`)
+- **Résultat de Vérification** :
+  - `npm.cmd test`, `npm.cmd run build` (`tsc --noEmit && vite build`) et `cargo test --manifest-path src-tauri/Cargo.toml` validés après la dernière modification.
+  - `glib v0.22.11` vérifié dans `src-tauri/Cargo.lock`.
+  - Release `v0.1.5` taguée et synchronisée vers `origin` (NAS) et `github`.
 - **Statut** : **COMPLÉTÉ**

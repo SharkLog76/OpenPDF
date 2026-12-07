@@ -5,6 +5,15 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.0.0/)
 
 ---
 
+## [0.1.5] - 2026-12-07
+
+### 🔒 Sécurité & Dépendances
+- **Mise à niveau de Tauri v2 (`2.13.0`) & résolution de l'alerte `glib`** :
+  - Mise à jour des dépendances Rust (`tauri 2.13.0`, `tao 0.38.0`, `wry 0.58.2`, `gtk 0.19.0`, `webkit2gtk 3.1.0`) faisant passer `glib` de `0.18.5` à **`0.22.11`**, corrigeant l'avis de sécurité `glib::VariantStrIter` (`>= 0.15.0, < 0.20.0`).
+  - Suppression de la règle d'exclusion devenue obsolète dans `.github/dependabot.yml`.
+
+---
+
 ## [0.1.4] - 2026-12-07
 
 ### 🐛 Correctifs (Bug Fixes)
