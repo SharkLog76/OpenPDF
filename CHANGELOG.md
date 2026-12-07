@@ -5,6 +5,14 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.0.0/)
 
 ---
 
+## [0.1.6] - 2026-12-07
+
+### 🐛 Correctifs (Bug Fixes)
+- **Alignement des paquets NPM Tauri sur Tauri `2.13.0` (`@tauri-apps/api`, `@tauri-apps/cli`, `@tauri-apps/plugin-dialog`)** :
+  - Mise à jour de `@tauri-apps/api` (`2.13.0`), `@tauri-apps/cli` (`2.13.0`) et `@tauri-apps/plugin-dialog` (`2.9.0`) pour correspondre exactement aux crates Rust `tauri 2.13.0` et `tauri-plugin-dialog 2.9.0` et corriger l'échec du build CI Windows (`tauri build`).
+
+---
+
 ## [0.1.5] - 2026-12-07
 
 ### 🔒 Sécurité & Dépendances
