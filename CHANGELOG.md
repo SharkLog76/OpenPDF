@@ -5,6 +5,19 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.0.0/)
 
 ---
 
+## [0.1.3] - 2026-12-07
+
+### 🐛 Correctifs (Bug Fixes)
+- **Rendu des PDF scannés et compressés (CCITTFax / JBIG2 / JPEG2000 / ICC / CMaps)** :
+  - Correction d'un défaut critique provoquant l'affichage de pages blanches après la page de garde sur les documents PDF utilisant des flux d'images `/CCITTFaxDecode`, `/JBIG2Decode` ou `/JPXDecode`.
+  - Exposition et intégration des décodeurs WebAssembly (`jbig2.wasm`, `openjpeg.wasm`, `qcms_bg.wasm` et fallbacks JS), des tables CMap, des polices standards et des profils ICC de `pdfjs-dist` sous `/pdfjs/` en développement et en build de production (`vite.config.ts`).
+  - Configuration dynamique de `wasmUrl`, `cMapUrl`, `standardFontDataUrl` et `iccUrl` dans `PdfJsDocumentHandle.open()` (`pdfJsRenderer.ts`) avec activation du fetch worker sur `'self'`.
+- **Fluidité et virtualisation des documents volumineux (200+ pages)** :
+  - Virtualisation initiale du montage dans `PdfPageCanvas` et ajout d'un `IntersectionObserver` sur les vignettes de `LeftSidebar` pour éviter de saturer le worker et d'évincer le cache LRU à l'ouverture.
+  - Affichage explicite d'une alerte visuelle sur la page en cas d'erreur de rendu non annulée.
+
+---
+
 ## [0.1.2] - 2026-11-14
 
 ### ✨ Nouveautés & Évolutions Majeures

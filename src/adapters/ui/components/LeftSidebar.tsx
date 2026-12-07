@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bookmark,
   Combine,
@@ -76,12 +76,33 @@ const ThumbnailItem: React.FC<{
   onDuplicate,
   onDelete,
 }) => {
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [isVisible, setIsVisible] = useState(
+    () => typeof IntersectionObserver === 'undefined' || displayIndex < 12
+  );
   const rot = (((globalRotation + pageTransform.addedRotation) % 360) as DisplayRotation);
   const isBlank = pageTransform.kind === 'blank' || pageTransform.sourcePageIndex < 0;
 
   useEffect(() => {
-    if (!canvasRef.current) return;
+    const el = cardRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry?.isIntersecting) {
+          setIsVisible(true);
+          obs.disconnect();
+        }
+      },
+      { rootMargin: '240px 0px' }
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!isVisible || !canvasRef.current) return;
     if (isBlank || !renderer) {
       const c = canvasRef.current;
       c.width = 136;
@@ -97,10 +118,10 @@ const ThumbnailItem: React.FC<{
       return;
     }
     void renderer.renderThumbnail(pageTransform.sourcePageIndex, canvasRef.current, rot);
-  }, [renderer, pageTransform.sourcePageIndex, rot, isBlank]);
+  }, [isVisible, renderer, pageTransform.sourcePageIndex, rot, isBlank]);
 
   return (
-    <div className={`thumb-card ${isActive ? 'active' : ''}`} onClick={onJump}>
+    <div ref={cardRef} className={`thumb-card ${isActive ? 'active' : ''}`} onClick={onJump}>
       <canvas ref={canvasRef} style={{ maxWidth: '100%', borderRadius: 4, background: '#fff' }} />
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
         <span style={{ fontSize: 11, fontWeight: 600 }}>Page {displayIndex + 1}</span>

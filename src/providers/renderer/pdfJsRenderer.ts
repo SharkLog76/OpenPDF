@@ -24,6 +24,58 @@ import type {
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerUrl;
 
+export interface PdfJsAssetUrls {
+  readonly cMapUrl: string;
+  readonly cMapPacked: true;
+  readonly standardFontDataUrl: string;
+  readonly wasmUrl: string;
+  readonly iccUrl: string;
+}
+
+function isNodeProcess(): boolean {
+  return (
+    typeof process === 'object' &&
+    process !== null &&
+    Object.prototype.toString.call(process) === '[object process]'
+  );
+}
+
+/**
+ * Resolves trailing-slash URLs/paths for pdfjs-dist runtime decoders (JBIG2/CCITTFax/OpenJPEG/QCMS WASM),
+ * CMaps, standard fonts, and ICC profiles in both browser/Tauri and Node/Vitest runtimes.
+ */
+export function resolvePdfJsAssetUrls(): PdfJsAssetUrls | undefined {
+  if (isNodeProcess()) {
+    const cwd = typeof process.cwd === 'function' ? process.cwd().replace(/\\/g, '/').replace(/\/+$/, '') : '';
+    if (!cwd) return undefined;
+    const base = `${cwd}/node_modules/pdfjs-dist`;
+    return {
+      cMapUrl: `${base}/cmaps/`,
+      cMapPacked: true,
+      standardFontDataUrl: `${base}/standard_fonts/`,
+      wasmUrl: `${base}/wasm/`,
+      iccUrl: `${base}/iccs/`,
+    };
+  }
+
+  if (typeof window === 'undefined') return undefined;
+
+  try {
+    const baseHref = typeof document !== 'undefined' && document.baseURI ? document.baseURI : window.location.href;
+    const envBase = (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
+    const appBase = new URL(envBase, baseHref).href;
+    return {
+      cMapUrl: new URL('pdfjs/cmaps/', appBase).href,
+      cMapPacked: true,
+      standardFontDataUrl: new URL('pdfjs/standard_fonts/', appBase).href,
+      wasmUrl: new URL('pdfjs/wasm/', appBase).href,
+      iccUrl: new URL('pdfjs/iccs/', appBase).href,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 export interface RenderedPagePayload {
   readonly cacheKey: string;
   readonly pageIndex: number;
@@ -85,11 +137,12 @@ export class PdfJsDocumentHandle {
     try {
       const dataCopy = new Uint8Array(bytes.byteLength);
       dataCopy.set(bytes);
+      const assetUrls = resolvePdfJsAssetUrls();
       const loadingTask = pdfjsLib.getDocument({
         data: dataCopy,
         password,
         enableXfa: false,
-        useWorkerFetch: false,
+        ...assetUrls,
         maxImageSize: 67_108_864,
         canvasMaxAreaInBytes: 134_217_728,
       });

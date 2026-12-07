@@ -152,7 +152,10 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [isVisible, setIsVisible] = useState(true);
+  const [isVisible, setIsVisible] = useState(
+    () => typeof IntersectionObserver === 'undefined' || displayPageIndex < 3
+  );
+  const [renderError, setRenderError] = useState<string | null>(null);
   const [textSpans, setTextSpans] = useState<
     Array<{ text: string; leftPx: number; topPx: number; fontSizePx: number; widthPx: number }>
   >([]);
@@ -247,13 +250,20 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
       return () => controller.abort();
     }
 
-    void renderer.renderPageToCanvas(
-      pageTransform.sourcePageIndex,
-      canvasRef.current,
-      zoom,
-      effectiveRotation,
-      controller.signal
-    );
+    setRenderError(null);
+    void renderer
+      .renderPageToCanvas(
+        pageTransform.sourcePageIndex,
+        canvasRef.current,
+        zoom,
+        effectiveRotation,
+        controller.signal
+      )
+      .then((res) => {
+        if (!controller.signal.aborted && !res.ok && res.error.code !== 'RenderCancelled') {
+          setRenderError(res.error.message);
+        }
+      });
 
     if (activeTool === 'read') {
       void renderer
@@ -602,6 +612,30 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
       data-page-index={displayPageIndex}
     >
       <canvas ref={canvasRef} className="page-canvas" style={{ width: `${widthPx}px`, height: `${heightPx}px` }} />
+
+      {renderError && (
+        <div
+          role="alert"
+          style={{
+            position: 'absolute',
+            inset: 16,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            textAlign: 'center',
+            padding: 16,
+            background: 'rgba(254, 242, 242, 0.94)',
+            border: '1px solid #fecaca',
+            borderRadius: 8,
+            color: '#991b1b',
+            fontSize: 13,
+            zIndex: 4,
+            pointerEvents: 'none',
+          }}
+        >
+          {renderError}
+        </div>
+      )}
 
       {/* Page Background Tint Preview */}
       {pageBackground?.enabled && (

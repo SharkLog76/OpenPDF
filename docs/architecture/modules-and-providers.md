@@ -9,8 +9,9 @@ Ce document détaille le fonctionnement interne de chaque service et fournisseur
 Les *Providers* sont les seuls modules autorisés à manipuler des dépendances externes ou des protocoles bas niveau.
 
 ### 1.1 Rendu Visuel : `src/providers/renderer/pdfJsRenderer.ts`
-- **Dépendance** : `pdfjs-dist` (configuré avec worker web dédié).
-- **Rôle** : Charger et interpréter la structure interne du PDF, extraire le texte pour la sélection/recherche et peindre chaque page sur un élément `<canvas>`.
+- **Dépendance** : `pdfjs-dist` (configuré avec worker web dédié et ressources statiques `/pdfjs/{wasm,cmaps,standard_fonts,iccs}/` exposées par `vite.config.ts`).
+- **Rôle** : Charger et interpréter la structure interne du PDF, décoder les flux compressés (JPEG, CCITTFax, JBIG2, JPEG2000 via `jbig2.wasm` / `openjpeg.wasm`, profils ICC via `qcms_bg.wasm`), extraire le texte pour la sélection/recherche et peindre chaque page sur un élément `<canvas>`.
+- **Résolution des actifs (`resolvePdfJsAssetUrls`)** : Fournit à `pdfjsLib.getDocument(...)` les paramètres `wasmUrl`, `cMapUrl` (`cMapPacked: true`), `standardFontDataUrl` et `iccUrl` avec slash final, résolus dynamiquement selon le contexte d'exécution (Navigateur/Tauri WebView2 vs Node/Vitest) sans forcer `useWorkerFetch: false`.
 - **Composant clé** : Classe `PdfJsDocumentHandle` :
   - **Mise en cache LRU** : Mémorise jusqu'à 12 bitmaps de pages (`MAX_RENDER_CACHE_PAGES`) pour un affichage instantané lors du défilement.
   - **Clé de cache composite** : `pageIndex:zoom:rotation:revision`.

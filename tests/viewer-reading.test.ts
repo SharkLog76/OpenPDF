@@ -1,8 +1,11 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ADMISSION_LIMITS, validatePdfAdmission } from '../src/contracts/schemas.ts';
 import { clampZoom, rotateDisplayCW } from '../src/domain/viewer.ts';
 import { admitPdfBytes, createSamplePdfBytes } from '../src/providers/filesystem/boundedFileSystem.ts';
 import { inspectAcroFormFields } from '../src/providers/mutator/pdfLibMutator.ts';
+import { resolvePdfJsAssetUrls } from '../src/providers/renderer/pdfJsRenderer.ts';
 
 describe('viewer/pdf-reading — Admission, Identité & Métadonnées', () => {
   it('admet un PDF de démonstration multi-pages et calcule son empreinte SHA-256 sans altérer les octets', async () => {
@@ -57,5 +60,100 @@ describe('viewer/pdf-reading — Admission, Identité & Métadonnées', () => {
     expect(clampZoom(10)).toBe(4);
     expect(rotateDisplayCW(270)).toBe(0);
     expect(rotateDisplayCW(90)).toBe(180);
+  });
+
+  it('résout les URLs des décodeurs WASM (JBIG2/CCITTFax/OpenJPEG/QCMS), CMaps et polices PDF.js avec slash final', () => {
+    const urls = resolvePdfJsAssetUrls();
+    expect(urls).toBeDefined();
+    if (!urls) return;
+
+    expect(urls.cMapPacked).toBe(true);
+    for (const key of ['cMapUrl', 'standardFontDataUrl', 'wasmUrl', 'iccUrl'] as const) {
+      expect(urls[key].endsWith('/')).toBe(true);
+    }
+
+    expect(fs.existsSync(path.join(urls.wasmUrl, 'jbig2.wasm'))).toBe(true);
+    expect(fs.existsSync(path.join(urls.wasmUrl, 'openjpeg.wasm'))).toBe(true);
+    expect(fs.existsSync(path.join(urls.wasmUrl, 'qcms_bg.wasm'))).toBe(true);
+    expect(fs.existsSync(path.join(urls.wasmUrl, 'jbig2_nowasm_fallback.js'))).toBe(true);
+    expect(fs.existsSync(path.join(urls.iccUrl, 'CGATS001Compat-v2-micro.icc'))).toBe(true);
+  });
+
+  it('décode une image PDF compressée /CCITTFaxDecode sans Jbig2Error lorsque les actifs WASM PDF.js sont configurés', async () => {
+    // Minimal 1-page PDF containing a 16x4 Group 4 (/CCITTFaxDecode, /K -1) monochrome image
+    // Hex 00 00 00 00 with /EndOfBlock false decodes cleanly as white/black CCITT raster without throwing Jbig2Error
+    const ccittBytes = new Uint8Array([0xff, 0xff, 0xff, 0xff]);
+    const header = '%PDF-1.4\n';
+    const obj1 = '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n';
+    const obj2 = '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n';
+    const obj3 =
+      '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << /Im1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n';
+    const obj4Head =
+      '4 0 obj\n<< /Type /XObject /Subtype /Image /Width 16 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 16 /Rows 4 /EndOfBlock false >> /Length 4 >>\nstream\n';
+    const obj4Tail = '\nendstream\nendobj\n';
+    const contentStream = 'q 200 0 0 200 0 0 cm /Im1 Do Q\n';
+    const obj5 = `5 0 obj\n<< /Length ${contentStream.length} >>\nstream\n${contentStream}endstream\nendobj\n`;
+
+    const enc = new TextEncoder();
+    const parts: Uint8Array[] = [];
+    const offsets: number[] = [0];
+    let pos = 0;
+    const pushBytes = (b: Uint8Array) => {
+      parts.push(b);
+      pos += b.length;
+    };
+    const pushStr = (s: string) => pushBytes(enc.encode(s));
+
+    pushStr(header);
+    offsets.push(pos);
+    pushStr(obj1);
+    offsets.push(pos);
+    pushStr(obj2);
+    offsets.push(pos);
+    pushStr(obj3);
+    offsets.push(pos);
+    pushStr(obj4Head);
+    pushBytes(ccittBytes);
+    pushStr(obj4Tail);
+    offsets.push(pos);
+    pushStr(obj5);
+
+    const xrefStart = pos;
+    let xref = `xref\n0 6\n0000000000 65535 f \n`;
+    for (let i = 1; i <= 5; i++) {
+      xref += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+    }
+    xref += `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
+    pushStr(xref);
+
+    const pdfBytes = new Uint8Array(pos);
+    let offset = 0;
+    for (const p of parts) {
+      pdfBytes.set(p, offset);
+      offset += p.length;
+    }
+
+    const pdfjsLegacy = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const urls = resolvePdfJsAssetUrls()!;
+    const warnings: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map(String).join(' '));
+    };
+    try {
+      const doc = await pdfjsLegacy.getDocument({
+        data: pdfBytes,
+        enableXfa: false,
+        ...urls,
+      }).promise;
+      const page = await doc.getPage(1);
+      const ops = await page.getOperatorList();
+      expect(ops.fnArray.length).toBeGreaterThan(0);
+      await doc.cleanup(false);
+    } finally {
+      console.warn = origWarn;
+    }
+
+    expect(warnings.some((w) => w.includes('Jbig2Error') || w.includes('wasmUrl'))).toBe(false);
   });
 });
