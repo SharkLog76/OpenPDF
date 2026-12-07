@@ -14,9 +14,18 @@ export interface UpdateCheckDeps {
   readonly now: () => number;
 }
 
+declare const __OPENPDF_APP_VERSION__: string | undefined;
+
+export function getRunningAppVersion(): string {
+  if (typeof __OPENPDF_APP_VERSION__ === 'string' && __OPENPDF_APP_VERSION__.trim().length > 0) {
+    return __OPENPDF_APP_VERSION__.trim();
+  }
+  return '0.1.4';
+}
+
 const DEFAULT_DEPS: UpdateCheckDeps = {
   fetchFn: typeof fetch !== 'undefined' ? fetch.bind(globalThis) : async () => new Response(),
-  getAppVersion: () => '0.1.2',
+  getAppVersion: getRunningAppVersion,
   now: () => Date.now(),
 };
 

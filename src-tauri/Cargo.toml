@@ -1,6 +1,6 @@
 [package]
 name = "openpdf"
-version = "0.1.3"
+version = "0.1.4"
 description = "OpenPDF — Studio PDF local-first (lecture, édition, signature, conversion)"
 authors = ["OpenPDF"]
 edition = "2021"

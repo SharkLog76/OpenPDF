@@ -5,6 +5,14 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.0.0/)
 
 ---
 
+## [0.1.4] - 2026-12-07
+
+### 🐛 Correctifs (Bug Fixes)
+- **Synchronisation automatique de version du module de mise à jour** :
+  - Injection dynamique de la version applicative (`__OPENPDF_APP_VERSION__` issue de `package.json`) dans `UpdateCheckService` (`vite.config.ts`, `UpdateCheckService.ts`), supprimant l'ancienne constante figée `0.1.2` qui aurait provoqué des notifications de mise à jour en boucle après installation d'une nouvelle version.
+
+---
+
 ## [0.1.3] - 2026-12-07
 
 ### 🐛 Correctifs (Bug Fixes)

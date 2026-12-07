@@ -68,8 +68,15 @@ function pdfjsStaticAssetsPlugin(): Plugin {
   };
 }
 
+const pkgJson = JSON.parse(
+  fs.readFileSync(fileURLToPath(new URL('./package.json', import.meta.url)), 'utf-8')
+) as { version: string };
+
 export default defineConfig({
   plugins: [react(), pdfjsStaticAssetsPlugin()],
+  define: {
+    __OPENPDF_APP_VERSION__: JSON.stringify(pkgJson.version),
+  },
   clearScreen: false,
   server: {
     port: 5173,

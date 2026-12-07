@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   compareSemver,
@@ -5,7 +7,7 @@ import {
   normalizeVersionString,
   parseGitHubReleasePayload,
 } from '../src/domain/updater.ts';
-import { UpdateCheckService } from '../src/application/updater/UpdateCheckService.ts';
+import { getRunningAppVersion, UpdateCheckService } from '../src/application/updater/UpdateCheckService.ts';
 
 describe('updater/version-check — Détection et comparaison sémantique des mises à jour', () => {
   it('normalise les chaînes de version et nettoie les préfixes "v"', () => {
@@ -115,5 +117,10 @@ describe('updater/version-check — Détection et comparaison sémantique des mi
       ok: false,
       error: { code: 'ConversionFailed' },
     });
+  });
+
+  it('résout dynamiquement la version applicative courante depuis package.json', () => {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf-8')) as { version: string };
+    expect(getRunningAppVersion()).toBe(pkg.version);
   });
 });

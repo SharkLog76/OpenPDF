@@ -18,6 +18,7 @@ Ce registre consigne chronologiquement l'ensemble des demandes utilisateurs exé
 | **REQ-20261114-08** | 2026-11-14 | Refonte haute fidélité du module d'export (Word, PowerPoint, HTML) pour conformité absolue au PDF (mise en page, polices, images) | COMPLÉTÉ | `e2adc2c` | `src/domain/converter.ts`, `src/providers/converter/`, `src/application/converter/`, `src/adapters/ui/components/ExportFormatsModal.tsx`, `tests/`, `.github/workflows/` |
 | **REQ-20261114-09** | 2026-11-14 | Système de détection automatique des mises à jour (GitHub Releases), notification in-app, publication release v0.1.2 et mémorisation du cycle de release | COMPLÉTÉ | `d861bbc` | `src/domain/updater.ts`, `src/application/updater/`, `src/adapters/ui/`, `src-tauri/`, `package.json`, `CHANGELOG.md`, `AGENTS.md` |
 | **REQ-20261207-01** | 2026-12-07 | Correction du rendu des pages PDF compressées CCITTFax/JBIG2/JPEG2000 (WASM/CMaps/Polices PDF.js), virtualisation des vignettes/pages et release v0.1.3 | COMPLÉTÉ | `d67499f` | `vite.config.ts`, `src/providers/renderer/pdfJsRenderer.ts`, `src/adapters/ui/components/PdfPageCanvas.tsx`, `src/adapters/ui/components/LeftSidebar.tsx`, `tests/`, `docs/`, `package.json`, `CHANGELOG.md`, `src-tauri/` |
+| **REQ-20261207-02** | 2026-12-07 | Injection dynamique de la version applicative dans `UpdateCheckService` (suppression version figée `0.1.2`) et release v0.1.4 | COMPLÉTÉ | `fdba1cc` | `vite.config.ts`, `src/application/updater/UpdateCheckService.ts`, `tests/updater.test.ts`, `package.json`, `CHANGELOG.md`, `src-tauri/`, `docs/governance/traceability-ledger.md` |
 
 ---
 
@@ -36,30 +37,6 @@ Ce registre consigne chronologiquement l'ensemble des demandes utilisateurs exé
 - **Résultat de Vérification** :
   - `git push -u origin main` réussi.
   - Vérification distante : `HEAD` pointé sur `refs/heads/main` avec le commit `76784e5`.
-- **Statut** : **COMPLÉTÉ**
-
----
-
-### REQ-20261207-01 : Correction du rendu des pages PDF (CCITTFax / JBIG2 / JPEG2000 / CMaps)
-- **Demandeur** : Utilisateur
-- **Date** : 07/12/2026 06:10
-- **Besoin** :
-  1. Corriger l'affichage des documents PDF dont seule la page de garde s'affiche (pages intérieures blanches dans OpenPDF alors qu'Adobe Acrobat Reader les affiche correctement).
-  2. Diagnostic observé sur le PDF cible (`201` pages : `3` images `/DCTDecode` + `199` images `/CCITTFaxDecode`) : `pdfjs-dist` `6.5.438` requiert `wasmUrl` (décodeurs `jbig2.wasm` pour JBIG2/CCITTFax, `openjpeg.wasm` pour JPEG2000, `qcms_bg.wasm` pour profils ICC) ainsi que `cMapUrl`, `standardFontDataUrl`, `iccUrl` et `useWorkerFetch` autorisé sur `'self'`, sans quoi `JBig2 failed to initialize` rend les pages vierges.
-  3. Éviter l'engorgement du worker et l'éviction immédiate du cache LRU lors de l'ouverture de documents volumineux (200+ pages) dans `PdfPageCanvas` et `LeftSidebar`.
-- **Périmètre & Fichiers** :
-  - `vite.config.ts` (exposition dev + bundle build des ressources `pdfjs-dist` : `wasm`, `cmaps`, `standard_fonts`, `iccs` sous `/pdfjs/`)
-  - `src/providers/renderer/pdfJsRenderer.ts` (résolution sûre des URLs d'actifs PDF.js en mode navigateur/Tauri et Node/Vitest, suppression du blocage `useWorkerFetch: false`)
-  - `src/adapters/ui/components/PdfPageCanvas.tsx` (virtualisation initiale des pages hors viewport et remontée d'erreur explicite)
-  - `src/adapters/ui/components/LeftSidebar.tsx` (virtualisation par `IntersectionObserver` des vignettes)
-  - `tests/viewer-reading.test.ts` & `docs/architecture/modules-and-providers.md`
-- **Point de Restauration / Réversibilité** :
-  - Commit de référence (`BASE_COMMIT`) : `d67499f`
-  - Commande de rollback si nécessaire : `git reset --hard d67499f` (ou `git revert HEAD`)
-- **Résultat de Vérification** :
-  - `npm.cmd test` (9 fichiers, 56 tests dont régression `resolvePdfJsAssetUrls` et décodage `/CCITTFaxDecode` sans `Jbig2Error`), `npm.cmd run typecheck`, `npm.cmd run build` (émission complète de `dist/pdfjs/{wasm,cmaps,standard_fonts,iccs}/`) et `cargo test --manifest-path src-tauri/Cargo.toml` validés après la dernière modification.
-  - Validation sur le PDF réel fourni (201 pages, 199 flux `/CCITTFaxDecode`) via les actifs générés dans `dist/pdfjs/` : pages `1, 2, 3, 4, 5, 50, 100, 201` décodées (`1830x2480`, 0 avertissement).
-  - Incrémentation version SemVer (`0.1.3`), mise à jour `CHANGELOG.md`, création du tag `v0.1.3` et synchronisation vers le NAS (`origin`) et GitHub (`github`).
 - **Statut** : **COMPLÉTÉ**
 
 ---
@@ -94,30 +71,6 @@ Ce registre consigne chronologiquement l'ensemble des demandes utilisateurs exé
 
 ---
 
-### REQ-20261207-01 : Correction du rendu des pages PDF (CCITTFax / JBIG2 / JPEG2000 / CMaps)
-- **Demandeur** : Utilisateur
-- **Date** : 07/12/2026 06:10
-- **Besoin** :
-  1. Corriger l'affichage des documents PDF dont seule la page de garde s'affiche (pages intérieures blanches dans OpenPDF alors qu'Adobe Acrobat Reader les affiche correctement).
-  2. Diagnostic observé sur le PDF cible (`201` pages : `3` images `/DCTDecode` + `199` images `/CCITTFaxDecode`) : `pdfjs-dist` `6.5.438` requiert `wasmUrl` (décodeurs `jbig2.wasm` pour JBIG2/CCITTFax, `openjpeg.wasm` pour JPEG2000, `qcms_bg.wasm` pour profils ICC) ainsi que `cMapUrl`, `standardFontDataUrl`, `iccUrl` et `useWorkerFetch` autorisé sur `'self'`, sans quoi `JBig2 failed to initialize` rend les pages vierges.
-  3. Éviter l'engorgement du worker et l'éviction immédiate du cache LRU lors de l'ouverture de documents volumineux (200+ pages) dans `PdfPageCanvas` et `LeftSidebar`.
-- **Périmètre & Fichiers** :
-  - `vite.config.ts` (exposition dev + bundle build des ressources `pdfjs-dist` : `wasm`, `cmaps`, `standard_fonts`, `iccs` sous `/pdfjs/`)
-  - `src/providers/renderer/pdfJsRenderer.ts` (résolution sûre des URLs d'actifs PDF.js en mode navigateur/Tauri et Node/Vitest, suppression du blocage `useWorkerFetch: false`)
-  - `src/adapters/ui/components/PdfPageCanvas.tsx` (virtualisation initiale des pages hors viewport et remontée d'erreur explicite)
-  - `src/adapters/ui/components/LeftSidebar.tsx` (virtualisation par `IntersectionObserver` des vignettes)
-  - `tests/viewer-reading.test.ts` & `docs/architecture/modules-and-providers.md`
-- **Point de Restauration / Réversibilité** :
-  - Commit de référence (`BASE_COMMIT`) : `d67499f`
-  - Commande de rollback si nécessaire : `git reset --hard d67499f` (ou `git revert HEAD`)
-- **Résultat de Vérification** :
-  - `npm.cmd test` (9 fichiers, 56 tests dont régression `resolvePdfJsAssetUrls` et décodage `/CCITTFaxDecode` sans `Jbig2Error`), `npm.cmd run typecheck`, `npm.cmd run build` (émission complète de `dist/pdfjs/{wasm,cmaps,standard_fonts,iccs}/`) et `cargo test --manifest-path src-tauri/Cargo.toml` validés après la dernière modification.
-  - Validation sur le PDF réel fourni (201 pages, 199 flux `/CCITTFaxDecode`) via les actifs générés dans `dist/pdfjs/` : pages `1, 2, 3, 4, 5, 50, 100, 201` décodées (`1830x2480`, 0 avertissement).
-  - Incrémentation version SemVer (`0.1.3`), mise à jour `CHANGELOG.md`, création du tag `v0.1.3` et synchronisation vers le NAS (`origin`) et GitHub (`github`).
-- **Statut** : **COMPLÉTÉ**
-
----
-
 ### REQ-20261114-03 : Intégration de la licence GPL-3.0 et synchronisation bi-directionnelle GitHub
 - **Demandeur** : Utilisateur
 - **Date** : 14/11/2026 04:45
@@ -136,30 +89,6 @@ Ce registre consigne chronologiquement l'ensemble des demandes utilisateurs exé
   - Fusion sans conflit de `github/main` (commit `59348c5`) avec `main`.
   - Tests unitaires et typecheck vérifiés.
   - Push synchronisé sur le NAS (`origin`) et GitHub (`github`).
-- **Statut** : **COMPLÉTÉ**
-
----
-
-### REQ-20261207-01 : Correction du rendu des pages PDF (CCITTFax / JBIG2 / JPEG2000 / CMaps)
-- **Demandeur** : Utilisateur
-- **Date** : 07/12/2026 06:10
-- **Besoin** :
-  1. Corriger l'affichage des documents PDF dont seule la page de garde s'affiche (pages intérieures blanches dans OpenPDF alors qu'Adobe Acrobat Reader les affiche correctement).
-  2. Diagnostic observé sur le PDF cible (`201` pages : `3` images `/DCTDecode` + `199` images `/CCITTFaxDecode`) : `pdfjs-dist` `6.5.438` requiert `wasmUrl` (décodeurs `jbig2.wasm` pour JBIG2/CCITTFax, `openjpeg.wasm` pour JPEG2000, `qcms_bg.wasm` pour profils ICC) ainsi que `cMapUrl`, `standardFontDataUrl`, `iccUrl` et `useWorkerFetch` autorisé sur `'self'`, sans quoi `JBig2 failed to initialize` rend les pages vierges.
-  3. Éviter l'engorgement du worker et l'éviction immédiate du cache LRU lors de l'ouverture de documents volumineux (200+ pages) dans `PdfPageCanvas` et `LeftSidebar`.
-- **Périmètre & Fichiers** :
-  - `vite.config.ts` (exposition dev + bundle build des ressources `pdfjs-dist` : `wasm`, `cmaps`, `standard_fonts`, `iccs` sous `/pdfjs/`)
-  - `src/providers/renderer/pdfJsRenderer.ts` (résolution sûre des URLs d'actifs PDF.js en mode navigateur/Tauri et Node/Vitest, suppression du blocage `useWorkerFetch: false`)
-  - `src/adapters/ui/components/PdfPageCanvas.tsx` (virtualisation initiale des pages hors viewport et remontée d'erreur explicite)
-  - `src/adapters/ui/components/LeftSidebar.tsx` (virtualisation par `IntersectionObserver` des vignettes)
-  - `tests/viewer-reading.test.ts` & `docs/architecture/modules-and-providers.md`
-- **Point de Restauration / Réversibilité** :
-  - Commit de référence (`BASE_COMMIT`) : `d67499f`
-  - Commande de rollback si nécessaire : `git reset --hard d67499f` (ou `git revert HEAD`)
-- **Résultat de Vérification** :
-  - `npm.cmd test` (9 fichiers, 56 tests dont régression `resolvePdfJsAssetUrls` et décodage `/CCITTFaxDecode` sans `Jbig2Error`), `npm.cmd run typecheck`, `npm.cmd run build` (émission complète de `dist/pdfjs/{wasm,cmaps,standard_fonts,iccs}/`) et `cargo test --manifest-path src-tauri/Cargo.toml` validés après la dernière modification.
-  - Validation sur le PDF réel fourni (201 pages, 199 flux `/CCITTFaxDecode`) via les actifs générés dans `dist/pdfjs/` : pages `1, 2, 3, 4, 5, 50, 100, 201` décodées (`1830x2480`, 0 avertissement).
-  - Incrémentation version SemVer (`0.1.3`), mise à jour `CHANGELOG.md`, création du tag `v0.1.3` et synchronisation vers le NAS (`origin`) et GitHub (`github`).
 - **Statut** : **COMPLÉTÉ**
 
 ---
@@ -185,30 +114,6 @@ Ce registre consigne chronologiquement l'ensemble des demandes utilisateurs exé
   - Tests unitaires et d'intégration validés (`npm.cmd test`).
   - Validation TypeScript sans erreur (`npm.cmd run typecheck`).
   - Dépôt synchronisé avec le NAS bare repo et GitHub.
-- **Statut** : **COMPLÉTÉ**
-
----
-
-### REQ-20261207-01 : Correction du rendu des pages PDF (CCITTFax / JBIG2 / JPEG2000 / CMaps)
-- **Demandeur** : Utilisateur
-- **Date** : 07/12/2026 06:10
-- **Besoin** :
-  1. Corriger l'affichage des documents PDF dont seule la page de garde s'affiche (pages intérieures blanches dans OpenPDF alors qu'Adobe Acrobat Reader les affiche correctement).
-  2. Diagnostic observé sur le PDF cible (`201` pages : `3` images `/DCTDecode` + `199` images `/CCITTFaxDecode`) : `pdfjs-dist` `6.5.438` requiert `wasmUrl` (décodeurs `jbig2.wasm` pour JBIG2/CCITTFax, `openjpeg.wasm` pour JPEG2000, `qcms_bg.wasm` pour profils ICC) ainsi que `cMapUrl`, `standardFontDataUrl`, `iccUrl` et `useWorkerFetch` autorisé sur `'self'`, sans quoi `JBig2 failed to initialize` rend les pages vierges.
-  3. Éviter l'engorgement du worker et l'éviction immédiate du cache LRU lors de l'ouverture de documents volumineux (200+ pages) dans `PdfPageCanvas` et `LeftSidebar`.
-- **Périmètre & Fichiers** :
-  - `vite.config.ts` (exposition dev + bundle build des ressources `pdfjs-dist` : `wasm`, `cmaps`, `standard_fonts`, `iccs` sous `/pdfjs/`)
-  - `src/providers/renderer/pdfJsRenderer.ts` (résolution sûre des URLs d'actifs PDF.js en mode navigateur/Tauri et Node/Vitest, suppression du blocage `useWorkerFetch: false`)
-  - `src/adapters/ui/components/PdfPageCanvas.tsx` (virtualisation initiale des pages hors viewport et remontée d'erreur explicite)
-  - `src/adapters/ui/components/LeftSidebar.tsx` (virtualisation par `IntersectionObserver` des vignettes)
-  - `tests/viewer-reading.test.ts` & `docs/architecture/modules-and-providers.md`
-- **Point de Restauration / Réversibilité** :
-  - Commit de référence (`BASE_COMMIT`) : `d67499f`
-  - Commande de rollback si nécessaire : `git reset --hard d67499f` (ou `git revert HEAD`)
-- **Résultat de Vérification** :
-  - `npm.cmd test` (9 fichiers, 56 tests dont régression `resolvePdfJsAssetUrls` et décodage `/CCITTFaxDecode` sans `Jbig2Error`), `npm.cmd run typecheck`, `npm.cmd run build` (émission complète de `dist/pdfjs/{wasm,cmaps,standard_fonts,iccs}/`) et `cargo test --manifest-path src-tauri/Cargo.toml` validés après la dernière modification.
-  - Validation sur le PDF réel fourni (201 pages, 199 flux `/CCITTFaxDecode`) via les actifs générés dans `dist/pdfjs/` : pages `1, 2, 3, 4, 5, 50, 100, 201` décodées (`1830x2480`, 0 avertissement).
-  - Incrémentation version SemVer (`0.1.3`), mise à jour `CHANGELOG.md`, création du tag `v0.1.3` et synchronisation vers le NAS (`origin`) et GitHub (`github`).
 - **Statut** : **COMPLÉTÉ**
 
 ---
@@ -241,30 +146,6 @@ Ce registre consigne chronologiquement l'ensemble des demandes utilisateurs exé
 
 ---
 
-### REQ-20261207-01 : Correction du rendu des pages PDF (CCITTFax / JBIG2 / JPEG2000 / CMaps)
-- **Demandeur** : Utilisateur
-- **Date** : 07/12/2026 06:10
-- **Besoin** :
-  1. Corriger l'affichage des documents PDF dont seule la page de garde s'affiche (pages intérieures blanches dans OpenPDF alors qu'Adobe Acrobat Reader les affiche correctement).
-  2. Diagnostic observé sur le PDF cible (`201` pages : `3` images `/DCTDecode` + `199` images `/CCITTFaxDecode`) : `pdfjs-dist` `6.5.438` requiert `wasmUrl` (décodeurs `jbig2.wasm` pour JBIG2/CCITTFax, `openjpeg.wasm` pour JPEG2000, `qcms_bg.wasm` pour profils ICC) ainsi que `cMapUrl`, `standardFontDataUrl`, `iccUrl` et `useWorkerFetch` autorisé sur `'self'`, sans quoi `JBig2 failed to initialize` rend les pages vierges.
-  3. Éviter l'engorgement du worker et l'éviction immédiate du cache LRU lors de l'ouverture de documents volumineux (200+ pages) dans `PdfPageCanvas` et `LeftSidebar`.
-- **Périmètre & Fichiers** :
-  - `vite.config.ts` (exposition dev + bundle build des ressources `pdfjs-dist` : `wasm`, `cmaps`, `standard_fonts`, `iccs` sous `/pdfjs/`)
-  - `src/providers/renderer/pdfJsRenderer.ts` (résolution sûre des URLs d'actifs PDF.js en mode navigateur/Tauri et Node/Vitest, suppression du blocage `useWorkerFetch: false`)
-  - `src/adapters/ui/components/PdfPageCanvas.tsx` (virtualisation initiale des pages hors viewport et remontée d'erreur explicite)
-  - `src/adapters/ui/components/LeftSidebar.tsx` (virtualisation par `IntersectionObserver` des vignettes)
-  - `tests/viewer-reading.test.ts` & `docs/architecture/modules-and-providers.md`
-- **Point de Restauration / Réversibilité** :
-  - Commit de référence (`BASE_COMMIT`) : `d67499f`
-  - Commande de rollback si nécessaire : `git reset --hard d67499f` (ou `git revert HEAD`)
-- **Résultat de Vérification** :
-  - `npm.cmd test` (9 fichiers, 56 tests dont régression `resolvePdfJsAssetUrls` et décodage `/CCITTFaxDecode` sans `Jbig2Error`), `npm.cmd run typecheck`, `npm.cmd run build` (émission complète de `dist/pdfjs/{wasm,cmaps,standard_fonts,iccs}/`) et `cargo test --manifest-path src-tauri/Cargo.toml` validés après la dernière modification.
-  - Validation sur le PDF réel fourni (201 pages, 199 flux `/CCITTFaxDecode`) via les actifs générés dans `dist/pdfjs/` : pages `1, 2, 3, 4, 5, 50, 100, 201` décodées (`1830x2480`, 0 avertissement).
-  - Incrémentation version SemVer (`0.1.3`), mise à jour `CHANGELOG.md`, création du tag `v0.1.3` et synchronisation vers le NAS (`origin`) et GitHub (`github`).
-- **Statut** : **COMPLÉTÉ**
-
----
-
 ### REQ-20261114-06 : Intégration de la signature de code SignPath Foundation
 - **Demandeur** : Utilisateur
 - **Date** : 14/11/2026 06:08
@@ -284,30 +165,6 @@ Ce registre consigne chronologiquement l'ensemble des demandes utilisateurs exé
   - Workflow validé avec détection conditionnelle du secret `SIGNPATH_API_TOKEN`.
   - Documentation pas-à-pas fournie.
   - Synchronisation avec le dépôt bare NAS et GitHub.
-- **Statut** : **COMPLÉTÉ**
-
----
-
-### REQ-20261207-01 : Correction du rendu des pages PDF (CCITTFax / JBIG2 / JPEG2000 / CMaps)
-- **Demandeur** : Utilisateur
-- **Date** : 07/12/2026 06:10
-- **Besoin** :
-  1. Corriger l'affichage des documents PDF dont seule la page de garde s'affiche (pages intérieures blanches dans OpenPDF alors qu'Adobe Acrobat Reader les affiche correctement).
-  2. Diagnostic observé sur le PDF cible (`201` pages : `3` images `/DCTDecode` + `199` images `/CCITTFaxDecode`) : `pdfjs-dist` `6.5.438` requiert `wasmUrl` (décodeurs `jbig2.wasm` pour JBIG2/CCITTFax, `openjpeg.wasm` pour JPEG2000, `qcms_bg.wasm` pour profils ICC) ainsi que `cMapUrl`, `standardFontDataUrl`, `iccUrl` et `useWorkerFetch` autorisé sur `'self'`, sans quoi `JBig2 failed to initialize` rend les pages vierges.
-  3. Éviter l'engorgement du worker et l'éviction immédiate du cache LRU lors de l'ouverture de documents volumineux (200+ pages) dans `PdfPageCanvas` et `LeftSidebar`.
-- **Périmètre & Fichiers** :
-  - `vite.config.ts` (exposition dev + bundle build des ressources `pdfjs-dist` : `wasm`, `cmaps`, `standard_fonts`, `iccs` sous `/pdfjs/`)
-  - `src/providers/renderer/pdfJsRenderer.ts` (résolution sûre des URLs d'actifs PDF.js en mode navigateur/Tauri et Node/Vitest, suppression du blocage `useWorkerFetch: false`)
-  - `src/adapters/ui/components/PdfPageCanvas.tsx` (virtualisation initiale des pages hors viewport et remontée d'erreur explicite)
-  - `src/adapters/ui/components/LeftSidebar.tsx` (virtualisation par `IntersectionObserver` des vignettes)
-  - `tests/viewer-reading.test.ts` & `docs/architecture/modules-and-providers.md`
-- **Point de Restauration / Réversibilité** :
-  - Commit de référence (`BASE_COMMIT`) : `d67499f`
-  - Commande de rollback si nécessaire : `git reset --hard d67499f` (ou `git revert HEAD`)
-- **Résultat de Vérification** :
-  - `npm.cmd test` (9 fichiers, 56 tests dont régression `resolvePdfJsAssetUrls` et décodage `/CCITTFaxDecode` sans `Jbig2Error`), `npm.cmd run typecheck`, `npm.cmd run build` (émission complète de `dist/pdfjs/{wasm,cmaps,standard_fonts,iccs}/`) et `cargo test --manifest-path src-tauri/Cargo.toml` validés après la dernière modification.
-  - Validation sur le PDF réel fourni (201 pages, 199 flux `/CCITTFaxDecode`) via les actifs générés dans `dist/pdfjs/` : pages `1, 2, 3, 4, 5, 50, 100, 201` décodées (`1830x2480`, 0 avertissement).
-  - Incrémentation version SemVer (`0.1.3`), mise à jour `CHANGELOG.md`, création du tag `v0.1.3` et synchronisation vers le NAS (`origin`) et GitHub (`github`).
 - **Statut** : **COMPLÉTÉ**
 
 ---
@@ -333,30 +190,6 @@ Ce registre consigne chronologiquement l'ensemble des demandes utilisateurs exé
   - Commande de rollback si nécessaire : `git reset --hard 4094831` (ou `git revert HEAD`)
 - **Résultat de Vérification** :
   - Exécution complète `npm.cmd test`, `npm.cmd run typecheck`, `npm.cmd audit`, `cargo test --manifest-path src-tauri/Cargo.toml`, `npm.cmd run build` validée.
-- **Statut** : **COMPLÉTÉ**
-
----
-
-### REQ-20261207-01 : Correction du rendu des pages PDF (CCITTFax / JBIG2 / JPEG2000 / CMaps)
-- **Demandeur** : Utilisateur
-- **Date** : 07/12/2026 06:10
-- **Besoin** :
-  1. Corriger l'affichage des documents PDF dont seule la page de garde s'affiche (pages intérieures blanches dans OpenPDF alors qu'Adobe Acrobat Reader les affiche correctement).
-  2. Diagnostic observé sur le PDF cible (`201` pages : `3` images `/DCTDecode` + `199` images `/CCITTFaxDecode`) : `pdfjs-dist` `6.5.438` requiert `wasmUrl` (décodeurs `jbig2.wasm` pour JBIG2/CCITTFax, `openjpeg.wasm` pour JPEG2000, `qcms_bg.wasm` pour profils ICC) ainsi que `cMapUrl`, `standardFontDataUrl`, `iccUrl` et `useWorkerFetch` autorisé sur `'self'`, sans quoi `JBig2 failed to initialize` rend les pages vierges.
-  3. Éviter l'engorgement du worker et l'éviction immédiate du cache LRU lors de l'ouverture de documents volumineux (200+ pages) dans `PdfPageCanvas` et `LeftSidebar`.
-- **Périmètre & Fichiers** :
-  - `vite.config.ts` (exposition dev + bundle build des ressources `pdfjs-dist` : `wasm`, `cmaps`, `standard_fonts`, `iccs` sous `/pdfjs/`)
-  - `src/providers/renderer/pdfJsRenderer.ts` (résolution sûre des URLs d'actifs PDF.js en mode navigateur/Tauri et Node/Vitest, suppression du blocage `useWorkerFetch: false`)
-  - `src/adapters/ui/components/PdfPageCanvas.tsx` (virtualisation initiale des pages hors viewport et remontée d'erreur explicite)
-  - `src/adapters/ui/components/LeftSidebar.tsx` (virtualisation par `IntersectionObserver` des vignettes)
-  - `tests/viewer-reading.test.ts` & `docs/architecture/modules-and-providers.md`
-- **Point de Restauration / Réversibilité** :
-  - Commit de référence (`BASE_COMMIT`) : `d67499f`
-  - Commande de rollback si nécessaire : `git reset --hard d67499f` (ou `git revert HEAD`)
-- **Résultat de Vérification** :
-  - `npm.cmd test` (9 fichiers, 56 tests dont régression `resolvePdfJsAssetUrls` et décodage `/CCITTFaxDecode` sans `Jbig2Error`), `npm.cmd run typecheck`, `npm.cmd run build` (émission complète de `dist/pdfjs/{wasm,cmaps,standard_fonts,iccs}/`) et `cargo test --manifest-path src-tauri/Cargo.toml` validés après la dernière modification.
-  - Validation sur le PDF réel fourni (201 pages, 199 flux `/CCITTFaxDecode`) via les actifs générés dans `dist/pdfjs/` : pages `1, 2, 3, 4, 5, 50, 100, 201` décodées (`1830x2480`, 0 avertissement).
-  - Incrémentation version SemVer (`0.1.3`), mise à jour `CHANGELOG.md`, création du tag `v0.1.3` et synchronisation vers le NAS (`origin`) et GitHub (`github`).
 - **Statut** : **COMPLÉTÉ**
 
 ---
@@ -387,30 +220,6 @@ Ce registre consigne chronologiquement l'ensemble des demandes utilisateurs exé
   - Validation du typage statique TypeScript (`npm.cmd run typecheck` - 0 erreur).
   - Validation du build de production (`npm.cmd run build` - 5.07s).
   - Nettoyage des alertes d'annotation Node 20 en CI (`FORCE_JAVASCRIPT_ACTIONS_TO_NODE24`).
-- **Statut** : **COMPLÉTÉ**
-
----
-
-### REQ-20261207-01 : Correction du rendu des pages PDF (CCITTFax / JBIG2 / JPEG2000 / CMaps)
-- **Demandeur** : Utilisateur
-- **Date** : 07/12/2026 06:10
-- **Besoin** :
-  1. Corriger l'affichage des documents PDF dont seule la page de garde s'affiche (pages intérieures blanches dans OpenPDF alors qu'Adobe Acrobat Reader les affiche correctement).
-  2. Diagnostic observé sur le PDF cible (`201` pages : `3` images `/DCTDecode` + `199` images `/CCITTFaxDecode`) : `pdfjs-dist` `6.5.438` requiert `wasmUrl` (décodeurs `jbig2.wasm` pour JBIG2/CCITTFax, `openjpeg.wasm` pour JPEG2000, `qcms_bg.wasm` pour profils ICC) ainsi que `cMapUrl`, `standardFontDataUrl`, `iccUrl` et `useWorkerFetch` autorisé sur `'self'`, sans quoi `JBig2 failed to initialize` rend les pages vierges.
-  3. Éviter l'engorgement du worker et l'éviction immédiate du cache LRU lors de l'ouverture de documents volumineux (200+ pages) dans `PdfPageCanvas` et `LeftSidebar`.
-- **Périmètre & Fichiers** :
-  - `vite.config.ts` (exposition dev + bundle build des ressources `pdfjs-dist` : `wasm`, `cmaps`, `standard_fonts`, `iccs` sous `/pdfjs/`)
-  - `src/providers/renderer/pdfJsRenderer.ts` (résolution sûre des URLs d'actifs PDF.js en mode navigateur/Tauri et Node/Vitest, suppression du blocage `useWorkerFetch: false`)
-  - `src/adapters/ui/components/PdfPageCanvas.tsx` (virtualisation initiale des pages hors viewport et remontée d'erreur explicite)
-  - `src/adapters/ui/components/LeftSidebar.tsx` (virtualisation par `IntersectionObserver` des vignettes)
-  - `tests/viewer-reading.test.ts` & `docs/architecture/modules-and-providers.md`
-- **Point de Restauration / Réversibilité** :
-  - Commit de référence (`BASE_COMMIT`) : `d67499f`
-  - Commande de rollback si nécessaire : `git reset --hard d67499f` (ou `git revert HEAD`)
-- **Résultat de Vérification** :
-  - `npm.cmd test` (9 fichiers, 56 tests dont régression `resolvePdfJsAssetUrls` et décodage `/CCITTFaxDecode` sans `Jbig2Error`), `npm.cmd run typecheck`, `npm.cmd run build` (émission complète de `dist/pdfjs/{wasm,cmaps,standard_fonts,iccs}/`) et `cargo test --manifest-path src-tauri/Cargo.toml` validés après la dernière modification.
-  - Validation sur le PDF réel fourni (201 pages, 199 flux `/CCITTFaxDecode`) via les actifs générés dans `dist/pdfjs/` : pages `1, 2, 3, 4, 5, 50, 100, 201` décodées (`1830x2480`, 0 avertissement).
-  - Incrémentation version SemVer (`0.1.3`), mise à jour `CHANGELOG.md`, création du tag `v0.1.3` et synchronisation vers le NAS (`origin`) et GitHub (`github`).
 - **Statut** : **COMPLÉTÉ**
 
 ---
@@ -467,4 +276,25 @@ Ce registre consigne chronologiquement l'ensemble des demandes utilisateurs exé
   - `npm.cmd test` (9 fichiers, 56 tests dont régression `resolvePdfJsAssetUrls` et décodage `/CCITTFaxDecode` sans `Jbig2Error`), `npm.cmd run typecheck`, `npm.cmd run build` (émission complète de `dist/pdfjs/{wasm,cmaps,standard_fonts,iccs}/`) et `cargo test --manifest-path src-tauri/Cargo.toml` validés après la dernière modification.
   - Validation sur le PDF réel fourni (201 pages, 199 flux `/CCITTFaxDecode`) via les actifs générés dans `dist/pdfjs/` : pages `1, 2, 3, 4, 5, 50, 100, 201` décodées (`1830x2480`, 0 avertissement).
   - Incrémentation version SemVer (`0.1.3`), mise à jour `CHANGELOG.md`, création du tag `v0.1.3` et synchronisation vers le NAS (`origin`) et GitHub (`github`).
+- **Statut** : **COMPLÉTÉ**
+
+---
+
+### REQ-20261207-02 : Correction de la détection de version dans `UpdateCheckService` & Release v0.1.4
+- **Demandeur** : Utilisateur
+- **Date** : 07/12/2026 06:28
+- **Besoin** :
+  1. Diagnostiquer pourquoi la mise à jour `v0.1.3` n'apparaissait pas encore dans l'application (workflow `Publication Automatisée des Releases #6` encore en cours de compilation des installeurs NSIS/MSI au moment de l'appel) et expliquer les erreurs Dependabot visibles dans GitHub Actions.
+  2. Corriger le bogue de version figée (`getAppVersion: () => '0.1.2'`) dans `UpdateCheckService.ts` qui aurait fait croire à l'application `v0.1.3` qu'elle était toujours en `v0.1.2` et déclenché des notifications de mise à jour en boucle.
+- **Périmètre & Fichiers** :
+  - `vite.config.ts` (injection de `__OPENPDF_APP_VERSION__` depuis `package.json`)
+  - `src/application/updater/UpdateCheckService.ts`
+  - `tests/updater.test.ts`
+  - `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `CHANGELOG.md`, `docs/governance/traceability-ledger.md`
+- **Point de Restauration / Réversibilité** :
+  - Commit de référence (`BASE_COMMIT`) : `fdba1cc`
+  - Commande de rollback si nécessaire : `git reset --hard fdba1cc` (ou `git revert HEAD`)
+- **Résultat de Vérification** :
+  - `npm.cmd test`, `npm.cmd run build` (`tsc --noEmit && vite build`) et `cargo test --manifest-path src-tauri/Cargo.toml` validés après la dernière modification.
+  - Vérification de la publication effective de `v0.1.3` (`OpenPDF_0.1.3_x64-setup.exe`, `OpenPDF_0.1.3_x64_en-US.msi`, `checksums-sha256.txt`) et déclenchement de la release `v0.1.4`.
 - **Statut** : **COMPLÉTÉ**
