@@ -58,7 +58,7 @@ flowchart TD
   2. Documenter le `CHANGELOG.md` avec les ajouts, correctifs et impact utilisateur.
   3. Produire un commit normé (Conventional Commits, ex. `feat:`, `fix:`, `docs:`, `refactor:`).
   4. Créer le tag Git correspondant (`vX.Y.Z`).
-  5. Pousser la branche et le tag vers le NAS (`origin`) et GitHub (`github` / `origin`) pour déclencher la CI/CD et publier les installeurs exécutables.
+  5. Pousser la branche et le tag vers le NAS (`origin`) et GitHub (`github`) pour déclencher le pipeline `Publication Automatisée des Releases` (`.github/workflows/release.yml`) et vérifier son exécution afin que la GitHub Release soit publiée et détectable par la mise à jour automatique in-app.
 
 ---
 
