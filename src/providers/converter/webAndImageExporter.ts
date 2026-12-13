@@ -10,6 +10,7 @@ import {
   type PdfPageExtractedContent,
   type StructuredPageAnalysis,
 } from '../../domain/converter.ts';
+import { buildCssFontStack, type PdfStandardFamily } from '../../domain/editor.ts';
 
 function uint8ToBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -21,12 +22,8 @@ function uint8ToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function resolveHtmlFont(family?: string): string {
-  if (!family) return 'Arial, Helvetica, sans-serif';
-  const lower = family.toLowerCase();
-  if (lower.includes('times') || lower.includes('serif')) return '"Times New Roman", Times, serif';
-  if (lower.includes('courier') || lower.includes('mono')) return '"Courier New", Courier, monospace';
-  return 'Arial, Helvetica, sans-serif';
+function resolveHtmlFont(family: PdfStandardFamily, originalFontName?: string): string {
+  return buildCssFontStack(undefined, originalFontName, family);
 }
 
 function cleanColorHex(colorHex?: string): string {
@@ -66,19 +63,21 @@ export function exportPagesToHtml(
       const textSpans: string[] = [];
       if (boxes.length > 0) {
         for (const b of boxes) {
-          const font = resolveHtmlFont(b.fontFamily);
+          const font = resolveHtmlFont(b.fontFamily, b.originalFontName);
           const color = cleanColorHex(b.colorHex);
           const weight = b.bold ? '700' : '400';
           const style = b.italic ? 'italic' : 'normal';
+          const align = b.align ?? 'left';
+          const lineH = b.lineHeightRatio ?? 1.2;
           const escaped = escapeXml(b.text).replace(/\n/g, '<br/>');
 
           textSpans.push(
-            `<div class="pdf-text-box" style="left:${b.leftPt.toFixed(2)}pt;top:${b.topPt.toFixed(2)}pt;width:${Math.max(20, b.widthPt).toFixed(2)}pt;min-height:${Math.max(10, b.heightPt).toFixed(2)}pt;font-size:${b.fontSizePt.toFixed(1)}pt;font-family:${font};color:${color};font-weight:${weight};font-style:${style};">${escaped}</div>`
+            `<div class="pdf-text-box" style="left:${b.leftPt.toFixed(2)}pt;top:${b.topPt.toFixed(2)}pt;width:${Math.max(20, b.widthPt).toFixed(2)}pt;min-height:${Math.max(10, b.heightPt).toFixed(2)}pt;font-size:${b.fontSizePt.toFixed(1)}pt;font-family:${font};color:${color};font-weight:${weight};font-style:${style};text-align:${align};line-height:${lineH};">${escaped}</div>`
           );
         }
       } else if (a.lines.length > 0) {
         for (const l of a.lines) {
-          const font = resolveHtmlFont(l.fontFamily);
+          const font = resolveHtmlFont(l.fontFamily, l.originalFontName);
           const color = cleanColorHex(l.colorHex);
           const weight = l.bold ? '700' : '400';
           const style = l.italic ? 'italic' : 'normal';
@@ -90,10 +89,13 @@ export function exportPagesToHtml(
         }
       }
 
+      // Never embed a full-page text screenshot behind `.pdf-text-box` elements:
+      // use ONLY text-free graphics/images when text exists, or full raster only on scanned pages with zero text.
       let bgHtml = '';
-      if (src.rasterPngBytes) {
-        const b64 = uint8ToBase64(src.rasterPngBytes);
-        bgHtml = `<img class="pdf-sheet-bg" src="data:image/png;base64,${b64}" alt="Arrière-plan Page ${a.pageIndex + 1}" />`;
+      const bgBytes = textSpans.length > 0 ? src.graphicsOnlyPngBytes : src.graphicsOnlyPngBytes ?? src.rasterPngBytes;
+      if (bgBytes) {
+        const b64 = uint8ToBase64(bgBytes);
+        bgHtml = `<img class="pdf-sheet-bg" src="data:image/png;base64,${b64}" alt="Illustration Page ${a.pageIndex + 1}" />`;
       }
 
       return `<div class="pdf-sheet" style="width:${widthPt.toFixed(2)}pt;height:${heightPt.toFixed(2)}pt;">

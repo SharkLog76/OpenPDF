@@ -3,7 +3,13 @@ import { describe, expect, it } from 'vitest';
 import { CommandLedger, createInitialEditorState } from '../src/application/ledger/CommandLedger.ts';
 import { parsePageRangeExpression, sanitizeSafeLinkUrl } from '../src/contracts/schemas.ts';
 import { deserializeDetachedTabState } from '../src/domain/workspaceTabs.ts';
-import { groupTextRunsIntoBlocks, type RawTextRun } from '../src/domain/editor.ts';
+import {
+  buildCssFontStack,
+  groupTextRunsIntoBlocks,
+  isExistingTextEditModified,
+  type ExistingTextEdit,
+  type RawTextRun,
+} from '../src/domain/editor.ts';
 import {
   createBlankPdfBytes,
   createSamplePdfBytes,
@@ -419,5 +425,74 @@ describe('editor/pdf-modification — CommandLedger, Round-Trip & Page Ops', () 
     expect(polluted?.safe).toBe(123);
     expect(Object.prototype.hasOwnProperty.call(polluted, '__proto__')).toBe(false);
     expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
+  });
+
+  it('préserve la police d’origine, l’interligne, l’alignement et n’écrase pas un bloc cliqué sans modification', () => {
+    const cssStack = buildCssFontStack('g_d0_f1', 'Calibri', 'Helvetica');
+    expect(cssStack).toContain('"g_d0_f1"');
+    expect(cssStack).toContain('"Calibri"');
+    expect(cssStack).toContain('Arial');
+
+    const runs: RawTextRun[] = [
+      {
+        text: 'Première ligne centrée',
+        leftPt: 200,
+        topPt: 100,
+        baselineYPt: 112,
+        widthPt: 195,
+        heightPt: 14,
+        fontSizePt: 12,
+        fontFamily: 'TimesRoman',
+        originalFontName: 'Georgia',
+        loadedFontFaceName: 'g_d0_f2',
+        bold: true,
+        italic: false,
+      },
+      {
+        text: 'Seconde ligne',
+        leftPt: 235,
+        topPt: 118,
+        baselineYPt: 130,
+        widthPt: 125,
+        heightPt: 14,
+        fontSizePt: 12,
+        fontFamily: 'TimesRoman',
+        originalFontName: 'Georgia',
+        loadedFontFaceName: 'g_d0_f2',
+        bold: true,
+        italic: false,
+      },
+    ];
+
+    const blocks = groupTextRunsIntoBlocks(runs, 0, 595, 842);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].originalFontName).toBe('Georgia');
+    expect(blocks[0].loadedFontFaceName).toBe('g_d0_f2');
+    expect(blocks[0].align).toBe('center');
+    expect(blocks[0].lineHeightRatio).toBe(1.5);
+
+    const untouchedEdit: ExistingTextEdit = {
+      key: 'p-orig-0:blk-0-0',
+      pageUid: 'p-orig-0',
+      blockId: blocks[0].id,
+      originalRect: blocks[0].rect,
+      currentRect: blocks[0].rect,
+      originalText: blocks[0].text,
+      currentText: blocks[0].text,
+      fontSizePt: blocks[0].fontSizePt,
+      fontFamily: blocks[0].fontFamily,
+      originalFontName: blocks[0].originalFontName,
+      loadedFontFaceName: blocks[0].loadedFontFaceName,
+      bold: blocks[0].bold,
+      italic: blocks[0].italic,
+      align: blocks[0].align,
+      lineHeightRatio: blocks[0].lineHeightRatio,
+      colorHex: blocks[0].textColorHex,
+      backgroundHex: blocks[0].backgroundHex,
+      deleted: false,
+    };
+    expect(isExistingTextEditModified(untouchedEdit)).toBe(false);
+    expect(isExistingTextEditModified({ ...untouchedEdit, currentText: 'Texte modifié' })).toBe(true);
+    expect(isExistingTextEditModified({ ...untouchedEdit, styleModified: true, bold: false })).toBe(true);
   });
 });

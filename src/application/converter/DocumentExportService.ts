@@ -61,13 +61,13 @@ export class DocumentExportService {
           : Array.from({ length: total }, (_, idx) => idx);
 
       const MAX_RASTER_EXPORT_PAGES = 150;
-      const docxExact = options.format === 'docx' && options.docxMode !== 'flowing-text';
-      const pptxExactOrVisual = options.format === 'pptx' && options.pptxMode !== 'editable-text';
+      const docxExact = options.format === 'docx' && options.docxMode === 'exact-layout';
+      const pptxVisualOrExact = options.format === 'pptx' && options.pptxMode !== 'editable-text';
       const bulkRasterFormat =
         options.format === 'png' ||
         options.format === 'jpeg' ||
         options.format === 'html' ||
-        pptxExactOrVisual ||
+        pptxVisualOrExact ||
         docxExact;
       if (bulkRasterFormat && targetIndices.length > MAX_RASTER_EXPORT_PAGES) {
         return err({
@@ -77,18 +77,34 @@ export class DocumentExportService {
       }
 
       const extracted: PdfPageExtractedContent[] = [];
+      const shouldRunOcr = options.enableOcr !== false && options.format !== 'png' && options.format !== 'jpeg';
 
       for (const pageIndex of targetIndices) {
-        const { widthPt, heightPt, runs } = await handle.extractRawPageTextRuns(pageIndex);
-        const blocks = await handle.extractEditableTextBlocks(pageIndex);
+        let { widthPt, heightPt, runs } = await handle.extractRawPageTextRuns(pageIndex);
+        let blocks = await handle.extractEditableTextBlocks(pageIndex);
 
-        const needsPng =
+        if (runs.length === 0 && shouldRunOcr && !(options.format === 'pptx' && options.pptxMode === 'visual-slides')) {
+          const ocrRunsRes = await handle.extractRawPageTextRuns(pageIndex, { enableOcr: true });
+          runs = ocrRunsRes.runs;
+          if (runs.length > 0) {
+            blocks = await handle.extractEditableTextBlocks(pageIndex, { enableOcr: true });
+          }
+        }
+
+        const hasExtractedText = runs.length > 0;
+        const needsFullRasterPng =
           options.format === 'png' ||
-          options.format === 'html' ||
-          (options.format === 'docx' &&
-            (options.docxMode !== 'flowing-text' || options.includeVisualPagesInWord || runs.length === 0)) ||
-          (options.format === 'pptx' &&
-            (options.pptxMode !== 'editable-text' || runs.length === 0));
+          (options.format === 'pptx' && options.pptxMode === 'visual-slides') ||
+          (!hasExtractedText &&
+            (options.format === 'html' ||
+              options.format === 'docx' ||
+              (options.format === 'pptx' && options.pptxMode !== 'editable-text')));
+
+        const needsTextFreeGraphics =
+          hasExtractedText &&
+          (options.format === 'html' ||
+            (options.format === 'docx' && options.docxMode === 'exact-layout') ||
+            (options.format === 'pptx' && options.pptxMode === 'exact-slides'));
 
         const needsJpeg = options.format === 'jpeg';
         const dpi =
@@ -96,16 +112,23 @@ export class DocumentExportService {
 
         let rasterPngBytes: Uint8Array | undefined;
         let rasterJpegBytes: Uint8Array | undefined;
+        let graphicsOnlyPngBytes: Uint8Array | undefined;
+        let hasNonTextGraphics = false;
         let rasterWidthPx: number | undefined;
         let rasterHeightPx: number | undefined;
 
-        if (needsPng) {
+        if (needsFullRasterPng) {
           const rendered = await handle.renderPageToRasterBytes(pageIndex, 'png', dpi);
           if (rendered) {
             rasterPngBytes = rendered.bytes;
             rasterWidthPx = rendered.widthPx;
             rasterHeightPx = rendered.heightPx;
           }
+        }
+        if (needsTextFreeGraphics) {
+          const gfx = await handle.renderPageGraphicsWithoutText(pageIndex, 150);
+          hasNonTextGraphics = gfx.hasNonTextGraphics;
+          graphicsOnlyPngBytes = gfx.bytes;
         }
         if (needsJpeg) {
           const rendered = await handle.renderPageToRasterBytes(pageIndex, 'jpeg', dpi);
@@ -124,6 +147,8 @@ export class DocumentExportService {
           blocks,
           rasterPngBytes,
           rasterJpegBytes,
+          graphicsOnlyPngBytes,
+          hasNonTextGraphics,
           rasterWidthPx,
           rasterHeightPx,
         });

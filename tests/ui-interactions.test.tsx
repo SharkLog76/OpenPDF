@@ -61,8 +61,12 @@ describe('UI interactions — Édition texte PDF & Zoom document sans zoom navig
       text: 'Contrat Initial',
       fontSizePt: 14,
       fontFamily: 'Helvetica',
+      originalFontName: 'Calibri',
+      loadedFontFaceName: 'g_d0_f1',
       bold: false,
       italic: false,
+      align: 'center',
+      lineHeightRatio: 1.35,
       textColorHex: '#0f172a',
       backgroundHex: '#ffffff',
     };
@@ -166,6 +170,10 @@ describe('UI interactions — Édition texte PDF & Zoom document sans zoom navig
     const textarea = host.querySelector('.interactive-layer .existing-text-box textarea') as HTMLTextAreaElement | null;
     expect(textarea).not.toBeNull();
     expect(textarea!.value).toBe('Contrat Initial');
+    expect(textBox!.style.fontFamily).toContain('g_d0_f1');
+    expect(textBox!.style.fontFamily).toContain('Calibri');
+    expect(textBox!.style.textAlign).toBe('center');
+    expect(textBox!.style.lineHeight).toBe('1.35');
 
     await act(async () => {
       fireInputChange(textarea!, 'Contrat Corrigé Final');

@@ -1,22 +1,24 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, Move, RotateCcw, Trash2 } from 'lucide-react';
 import { sanitizeSafeLinkUrl } from '../../../contracts/schemas.ts';
-import type {
-  AnnotationOverlayItem,
-  CreatedFormFieldItem,
-  ExistingTextBlock,
-  ExistingTextEdit,
-  HeaderFooterConfig,
-  ImageOverlayItem,
-  LinkAnnotationItem,
-  NormalizedRect,
-  PageBackgroundConfig,
-  PageCropConfig,
-  PageTransformState,
-  PdfStandardFamily,
-  TextOverlayItem,
-  WatermarkConfig,
-  WhiteoutRectItem,
+import {
+  buildCssFontStack,
+  isExistingTextEditModified,
+  type AnnotationOverlayItem,
+  type CreatedFormFieldItem,
+  type ExistingTextBlock,
+  type ExistingTextEdit,
+  type HeaderFooterConfig,
+  type ImageOverlayItem,
+  type LinkAnnotationItem,
+  type NormalizedRect,
+  type PageBackgroundConfig,
+  type PageCropConfig,
+  type PageTransformState,
+  type PdfStandardFamily,
+  type TextOverlayItem,
+  type WatermarkConfig,
+  type WhiteoutRectItem,
 } from '../../../domain/editor.ts';
 import type { SignaturePlacement, VisualSignatureAsset } from '../../../domain/signing.ts';
 import type { DisplayRotation, PageMetrics } from '../../../domain/viewer.ts';
@@ -87,16 +89,12 @@ interface PdfPageCanvasProps {
   readonly onPageBecomeVisible?: (displayPageIndex: number) => void;
 }
 
-function fontFamilyToCss(family: PdfStandardFamily): string {
-  switch (family) {
-    case 'TimesRoman':
-      return "'Times New Roman', Times, serif";
-    case 'Courier':
-      return "'Courier New', Courier, monospace";
-    case 'Helvetica':
-    default:
-      return 'Helvetica, Arial, sans-serif';
-  }
+function fontFamilyToCss(
+  family: PdfStandardFamily,
+  originalFontName?: string,
+  loadedFontFaceName?: string
+): string {
+  return buildCssFontStack(loadedFontFaceName, originalFontName, family);
 }
 
 function expandHeaderFooterPattern(pattern: string, displayPageIndex: number, totalPages: number): string {
@@ -156,6 +154,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
     () => typeof IntersectionObserver === 'undefined' || displayPageIndex < 3
   );
   const [renderError, setRenderError] = useState<string | null>(null);
+  const [isRunningOcr, setIsRunningOcr] = useState(false);
   const [textSpans, setTextSpans] = useState<
     Array<{ text: string; leftPx: number; topPx: number; fontSizePx: number; widthPx: number }>
   >([]);
@@ -277,8 +276,26 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
 
     if (activeTool === 'edit-pdf') {
       void renderer.extractEditableTextBlocks(pageTransform.sourcePageIndex).then((blocks) => {
-        if (!controller.signal.aborted) setExistingBlocks(blocks);
+        if (controller.signal.aborted) return;
+        if (blocks.length > 0) {
+          setExistingBlocks(blocks);
+          return;
+        }
+        // Scanned page without embedded text layer -> run local offline OCR (fra + eng)
+        setIsRunningOcr(true);
+        void renderer
+          .extractEditableTextBlocks(pageTransform.sourcePageIndex, { enableOcr: true })
+          .then((ocrBlocks) => {
+            if (!controller.signal.aborted) {
+              setExistingBlocks(ocrBlocks);
+            }
+          })
+          .finally(() => {
+            if (!controller.signal.aborted) setIsRunningOcr(false);
+          });
       });
+    } else {
+      setIsRunningOcr(false);
     }
 
     return () => controller.abort();
@@ -313,11 +330,16 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
     currentText: blk.text,
     fontSizePt: blk.fontSizePt,
     fontFamily: blk.fontFamily,
+    originalFontName: blk.originalFontName,
+    loadedFontFaceName: blk.loadedFontFaceName,
     bold: blk.bold,
     italic: blk.italic,
+    align: blk.align ?? 'left',
+    lineHeightRatio: blk.lineHeightRatio ?? 1.2,
     colorHex: blk.textColorHex,
     backgroundHex: blk.backgroundHex,
     deleted: false,
+    isOcr: blk.isOcr,
   });
 
   const handleLayerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -651,45 +673,73 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
         />
       )}
 
-      {/* Original background cover patches hiding underlying PDF text whenever an edit exists */}
-      {pageExistingEdits.map(([editKey, edit]) => (
-        <React.Fragment key={`patch-${editKey}`}>
-          <div
-            style={{
-              position: 'absolute',
-              left: `calc(${edit.originalRect.x * 100}% - 2px)`,
-              top: `calc(${edit.originalRect.y * 100}% - 2px)`,
-              width: `calc(${edit.originalRect.width * 100}% + 4px)`,
-              height: `calc(${edit.originalRect.height * 100}% + 4px)`,
-              background: edit.backgroundHex,
-              pointerEvents: 'none',
-              zIndex: 3,
-            }}
-          />
-          {activeTool !== 'edit-pdf' && !edit.deleted && (
+      {isRunningOcr && (
+        <div
+          style={{
+            position: 'absolute',
+            top: 12,
+            right: 12,
+            padding: '5px 10px',
+            borderRadius: 6,
+            background: 'rgba(15, 23, 42, 0.85)',
+            color: '#f8fafc',
+            fontSize: 11.5,
+            fontWeight: 600,
+            zIndex: 15,
+            pointerEvents: 'none',
+          }}
+        >
+          OCR local en cours (FR/EN)…
+        </div>
+      )}
+
+      {/* Original background cover patches hiding underlying PDF text ONLY when modified or deleted */}
+      {pageExistingEdits.map(([editKey, edit]) => {
+        if (!isExistingTextEditModified(edit)) return null;
+        return (
+          <React.Fragment key={`patch-${editKey}`}>
             <div
               style={{
                 position: 'absolute',
-                left: `${edit.currentRect.x * 100}%`,
-                top: `${edit.currentRect.y * 100}%`,
-                width: `${edit.currentRect.width * 100}%`,
-                minHeight: `${edit.currentRect.height * 100}%`,
-                color: edit.colorHex,
-                fontSize: `${edit.fontSizePt * zoom}px`,
-                fontFamily: fontFamilyToCss(edit.fontFamily),
-                fontWeight: edit.bold ? 700 : 400,
-                fontStyle: edit.italic ? 'italic' : 'normal',
-                lineHeight: 1.2,
+                left: `calc(${edit.originalRect.x * 100}% - 1px)`,
+                top: `calc(${edit.originalRect.y * 100}% - 1px)`,
+                width: `calc(${edit.originalRect.width * 100}% + 2px)`,
+                height: `calc(${edit.originalRect.height * 100}% + 2px)`,
+                background: edit.backgroundHex,
                 pointerEvents: 'none',
                 zIndex: 3,
-                whiteSpace: 'pre-wrap',
               }}
-            >
-              {edit.currentText}
-            </div>
-          )}
-        </React.Fragment>
-      ))}
+            />
+            {activeTool !== 'edit-pdf' && !edit.deleted && (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: `${edit.currentRect.x * 100}%`,
+                  top: `${edit.currentRect.y * 100}%`,
+                  width: `${edit.currentRect.width * 100}%`,
+                  minHeight: `${edit.currentRect.height * 100}%`,
+                  color: edit.colorHex,
+                  fontSize: `${edit.fontSizePt * zoom}px`,
+                  fontFamily: fontFamilyToCss(
+                    edit.fontFamily,
+                    edit.originalFontName,
+                    edit.loadedFontFaceName
+                  ),
+                  fontWeight: edit.bold ? 700 : 400,
+                  fontStyle: edit.italic ? 'italic' : 'normal',
+                  textAlign: edit.align ?? 'left',
+                  lineHeight: edit.lineHeightRatio ?? 1.2,
+                  pointerEvents: 'none',
+                  zIndex: 3,
+                  whiteSpace: 'pre-wrap',
+                }}
+              >
+                {edit.currentText}
+              </div>
+            )}
+          </React.Fragment>
+        );
+      })}
 
       {/* Watermark Preview */}
       {watermark?.enabled && watermark.text.trim() && (
@@ -897,27 +947,40 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
               );
             }
 
-            return (
+              const isModified = existing ? isExistingTextEditModified(existing) : false;
+              const resolvedFontStack = fontFamilyToCss(
+                resolved.fontFamily,
+                resolved.originalFontName,
+                resolved.loadedFontFaceName
+              );
+              const resolvedLineHeight = resolved.lineHeightRatio ?? 1.2;
+              const resolvedAlign = resolved.align ?? 'left';
+
+              return (
               <div
                 key={editKey}
                 className={`existing-text-box ${isSelected ? 'selected' : ''}`}
-                title="Cliquer pour éditer le texte · Glisser (ou poignée bleue) pour déplacer"
+                title={
+                  resolved.originalFontName
+                    ? `Police détectée : ${resolved.originalFontName} · Cliquer pour éditer`
+                    : 'Cliquer pour éditer le texte · Glisser (ou poignée bleue) pour déplacer'
+                }
                 style={{
                   left: `${resolved.currentRect.x * 100}%`,
                   top: `${resolved.currentRect.y * 100}%`,
                   width: `${resolved.currentRect.width * 100}%`,
-                  minWidth: isEditing ? '90px' : undefined,
-                  minHeight: `${Math.max(14, resolved.fontSizePt * zoom * 1.25)}px`,
-                  height: isEditing || existing ? 'auto' : `${resolved.currentRect.height * 100}%`,
-                  color: existing ? resolved.colorHex : 'transparent',
+                  height: isEditing || isModified ? 'auto' : `${resolved.currentRect.height * 100}%`,
+                  minHeight: `${Math.max(10, resolved.fontSizePt * zoom * resolvedLineHeight)}px`,
+                  color: isModified ? resolved.colorHex : 'transparent',
                   fontSize: `${resolved.fontSizePt * zoom}px`,
-                  fontFamily: fontFamilyToCss(resolved.fontFamily),
+                  fontFamily: resolvedFontStack,
                   fontWeight: resolved.bold ? 700 : 400,
                   fontStyle: resolved.italic ? 'italic' : 'normal',
-                  lineHeight: 1.2,
+                  textAlign: resolvedAlign,
+                  lineHeight: resolvedLineHeight,
                   pointerEvents: 'auto',
                   zIndex: isSelected || isEditing ? 12 : 8,
-                  background: isSelected && !isEditing ? 'rgba(59, 130, 246, 0.09)' : 'transparent',
+                  background: isSelected && !isEditing ? 'rgba(59, 130, 246, 0.08)' : 'transparent',
                   cursor: isEditing ? 'text' : 'pointer',
                 }}
                 onPointerDown={(e) => {
@@ -959,10 +1022,10 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                     style={{
                       display: 'block',
                       width: '100%',
-                      minHeight: `${Math.max(24, resolved.fontSizePt * zoom * 1.45)}px`,
+                      minHeight: `${Math.max(14, resolved.fontSizePt * zoom * resolvedLineHeight)}px`,
                       height: '100%',
                       margin: 0,
-                      padding: '1px 3px',
+                      padding: 0,
                       border: 'none',
                       outline: '1.5px solid #2563eb',
                       background: resolved.backgroundHex,
@@ -971,12 +1034,15 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                       fontFamily: 'inherit',
                       fontWeight: 'inherit',
                       fontStyle: 'inherit',
-                      lineHeight: 1.2,
+                      textAlign: 'inherit',
+                      lineHeight: resolvedLineHeight,
+                      letterSpacing: 'normal',
+                      overflow: 'hidden',
                       resize: 'both',
                       boxSizing: 'border-box',
                     }}
                   />
-                ) : existing ? (
+                ) : isModified ? (
                   <div style={{ whiteSpace: 'pre-wrap' }}>{resolved.currentText}</div>
                 ) : null}
 

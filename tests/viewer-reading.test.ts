@@ -6,6 +6,7 @@ import { clampZoom, rotateDisplayCW } from '../src/domain/viewer.ts';
 import { admitPdfBytes, createSamplePdfBytes } from '../src/providers/filesystem/boundedFileSystem.ts';
 import { inspectAcroFormFields } from '../src/providers/mutator/pdfLibMutator.ts';
 import { resolvePdfJsAssetUrls } from '../src/providers/renderer/pdfJsRenderer.ts';
+import { convertOcrWordsToTextRuns, resolveOcrAssetPaths } from '../src/providers/ocr/tesseractOcrProvider.ts';
 
 describe('viewer/pdf-reading — Admission, Identité & Métadonnées', () => {
   it('admet un PDF de démonstration multi-pages et calcule son empreinte SHA-256 sans altérer les octets', async () => {
@@ -155,5 +156,42 @@ describe('viewer/pdf-reading — Admission, Identité & Métadonnées', () => {
     }
 
     expect(warnings.some((w) => w.includes('Jbig2Error') || w.includes('wasmUrl'))).toBe(false);
+  });
+
+  it('résout les actifs OCR locaux (worker, core WASM, langues fra/eng) et convertit les boîtes OCR en points PDF', () => {
+    const ocrPaths = resolveOcrAssetPaths();
+    expect(ocrPaths).toBeDefined();
+    if (!ocrPaths) return;
+
+    expect(fs.existsSync(path.join('node_modules', 'tesseract.js', 'dist', 'worker.min.js'))).toBe(true);
+    expect(fs.existsSync(path.join('node_modules', 'tesseract.js-core', 'tesseract-core-lstm.wasm.js'))).toBe(true);
+    expect(fs.existsSync(path.join('node_modules', '@tesseract.js-data', 'fra', '4.0.0_best_int', 'fra.traineddata.gz'))).toBe(true);
+    expect(fs.existsSync(path.join('node_modules', '@tesseract.js-data', 'eng', '4.0.0_best_int', 'eng.traineddata.gz'))).toBe(true);
+
+    const runs = convertOcrWordsToTextRuns(
+      [
+        {
+          text: 'FACTURE',
+          bbox: { x0: 100, y0: 50, x1: 260, y1: 90 },
+          confidence: 92,
+          isBold: true,
+        },
+        {
+          text: 'bruit',
+          bbox: { x0: 10, y0: 10, x1: 20, y1: 20 },
+          confidence: 12,
+        },
+      ],
+      1000,
+      1414,
+      595.28,
+      841.89
+    );
+
+    expect(runs).toHaveLength(1);
+    expect(runs[0].text).toBe('FACTURE');
+    expect(runs[0].isOcr).toBe(true);
+    expect(runs[0].bold).toBe(true);
+    expect(runs[0].leftPt).toBeCloseTo(59.528, 1);
   });
 });

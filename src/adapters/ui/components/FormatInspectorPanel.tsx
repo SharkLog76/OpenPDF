@@ -18,6 +18,7 @@ import type {
   PageBackgroundConfig,
   PageCropConfig,
   PdfStandardFamily,
+  TextAlign,
   TextOverlayItem,
   WatermarkConfig,
 } from '../../../domain/editor.ts';
@@ -93,6 +94,13 @@ export const FormatInspectorPanel: React.FC<FormatInspectorPanelProps> = ({
               }}
             />
 
+            {selectedExistingEdit?.originalFontName && (
+              <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 6 }}>
+                Police d’origine détectée : <strong>{selectedExistingEdit.originalFontName}</strong>
+                {selectedExistingEdit.isOcr ? ' (OCR local)' : ''}
+              </div>
+            )}
+
             <div style={{ display: 'flex', gap: 6 }}>
               <div style={{ flex: 2 }}>
                 <label className="field-label">Police</label>
@@ -101,8 +109,17 @@ export const FormatInspectorPanel: React.FC<FormatInspectorPanelProps> = ({
                   value={activeText.fontFamily}
                   onChange={(e) => {
                     const family = e.target.value as PdfStandardFamily;
-                    if (selectedExistingEdit) onUpdateExistingText({ ...selectedExistingEdit, fontFamily: family });
-                    else if (selectedAddedText) onUpdateAddedText(selectedAddedText, { ...selectedAddedText, fontFamily: family });
+                    if (selectedExistingEdit) {
+                      onUpdateExistingText({
+                        ...selectedExistingEdit,
+                        fontFamily: family,
+                        originalFontName: undefined,
+                        loadedFontFaceName: undefined,
+                        styleModified: true,
+                      });
+                    } else if (selectedAddedText) {
+                      onUpdateAddedText(selectedAddedText, { ...selectedAddedText, fontFamily: family });
+                    }
                   }}
                 >
                   <option value="Helvetica">Helvetica (Sans)</option>
@@ -120,8 +137,11 @@ export const FormatInspectorPanel: React.FC<FormatInspectorPanelProps> = ({
                   value={Math.round(activeText.fontSizePt)}
                   onChange={(e) => {
                     const sz = Math.min(72, Math.max(6, Number(e.target.value) || 12));
-                    if (selectedExistingEdit) onUpdateExistingText({ ...selectedExistingEdit, fontSizePt: sz });
-                    else if (selectedAddedText) onUpdateAddedText(selectedAddedText, { ...selectedAddedText, fontSizePt: sz });
+                    if (selectedExistingEdit) {
+                      onUpdateExistingText({ ...selectedExistingEdit, fontSizePt: sz, styleModified: true });
+                    } else if (selectedAddedText) {
+                      onUpdateAddedText(selectedAddedText, { ...selectedAddedText, fontSizePt: sz });
+                    }
                   }}
                 />
               </div>
@@ -133,7 +153,11 @@ export const FormatInspectorPanel: React.FC<FormatInspectorPanelProps> = ({
                 title="Gras"
                 onClick={() => {
                   if (selectedExistingEdit) {
-                    onUpdateExistingText({ ...selectedExistingEdit, bold: !selectedExistingEdit.bold });
+                    onUpdateExistingText({
+                      ...selectedExistingEdit,
+                      bold: !selectedExistingEdit.bold,
+                      styleModified: true,
+                    });
                   } else if (selectedAddedText) {
                     onUpdateAddedText(selectedAddedText, { ...selectedAddedText, bold: !selectedAddedText.bold });
                   }
@@ -146,7 +170,11 @@ export const FormatInspectorPanel: React.FC<FormatInspectorPanelProps> = ({
                 title="Italique"
                 onClick={() => {
                   if (selectedExistingEdit) {
-                    onUpdateExistingText({ ...selectedExistingEdit, italic: !selectedExistingEdit.italic });
+                    onUpdateExistingText({
+                      ...selectedExistingEdit,
+                      italic: !selectedExistingEdit.italic,
+                      styleModified: true,
+                    });
                   } else if (selectedAddedText) {
                     onUpdateAddedText(selectedAddedText, { ...selectedAddedText, italic: !selectedAddedText.italic });
                   }
@@ -155,36 +183,44 @@ export const FormatInspectorPanel: React.FC<FormatInspectorPanelProps> = ({
                 <Italic size={13} />
               </button>
 
-              {selectedAddedText && (
-                <>
+              {(['left', 'center', 'right'] as const).map((al: TextAlign) => {
+                const currentAlign = activeText.align ?? 'left';
+                const Icon = al === 'left' ? AlignLeft : al === 'center' ? AlignCenter : AlignRight;
+                return (
                   <button
-                    className={`tool-btn ${(selectedAddedText.align ?? 'left') === 'left' ? 'active' : ''}`}
-                    onClick={() => onUpdateAddedText(selectedAddedText, { ...selectedAddedText, align: 'left' })}
+                    key={al}
+                    className={`tool-btn ${currentAlign === al ? 'active' : ''}`}
+                    onClick={() => {
+                      if (selectedExistingEdit) {
+                        onUpdateExistingText({
+                          ...selectedExistingEdit,
+                          align: al,
+                          styleModified: true,
+                        });
+                      } else if (selectedAddedText) {
+                        onUpdateAddedText(selectedAddedText, { ...selectedAddedText, align: al });
+                      }
+                    }}
                   >
-                    <AlignLeft size={13} />
+                    <Icon size={13} />
                   </button>
-                  <button
-                    className={`tool-btn ${selectedAddedText.align === 'center' ? 'active' : ''}`}
-                    onClick={() => onUpdateAddedText(selectedAddedText, { ...selectedAddedText, align: 'center' })}
-                  >
-                    <AlignCenter size={13} />
-                  </button>
-                  <button
-                    className={`tool-btn ${selectedAddedText.align === 'right' ? 'active' : ''}`}
-                    onClick={() => onUpdateAddedText(selectedAddedText, { ...selectedAddedText, align: 'right' })}
-                  >
-                    <AlignRight size={13} />
-                  </button>
-                </>
-              )}
+                );
+              })}
 
               <input
                 type="color"
                 title="Couleur du texte"
                 value={activeText.colorHex}
                 onChange={(e) => {
-                  if (selectedExistingEdit) onUpdateExistingText({ ...selectedExistingEdit, colorHex: e.target.value });
-                  else if (selectedAddedText) onUpdateAddedText(selectedAddedText, { ...selectedAddedText, colorHex: e.target.value });
+                  if (selectedExistingEdit) {
+                    onUpdateExistingText({
+                      ...selectedExistingEdit,
+                      colorHex: e.target.value,
+                      styleModified: true,
+                    });
+                  } else if (selectedAddedText) {
+                    onUpdateAddedText(selectedAddedText, { ...selectedAddedText, colorHex: e.target.value });
+                  }
                 }}
                 style={{ width: 28, height: 26, border: 'none', background: 'transparent', cursor: 'pointer', marginLeft: 'auto' }}
               />
@@ -216,6 +252,7 @@ export const FormatInspectorPanel: React.FC<FormatInspectorPanelProps> = ({
                         currentText: selectedExistingEdit.originalText,
                         currentRect: selectedExistingEdit.originalRect,
                         deleted: false,
+                        styleModified: false,
                       })
                     }
                   >

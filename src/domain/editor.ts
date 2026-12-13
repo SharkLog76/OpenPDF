@@ -40,6 +40,38 @@ export function normalizedRectToPdfPoints(
 export type PdfStandardFamily = 'Helvetica' | 'TimesRoman' | 'Courier';
 export type TextAlign = 'left' | 'center' | 'right';
 
+export function buildCssFontStack(
+  loadedFontFaceName: string | undefined,
+  originalFontName: string | undefined,
+  fallbackFamily: PdfStandardFamily
+): string {
+  const parts: string[] = [];
+  const pushSafe = (name: string | undefined) => {
+    if (!name) return;
+    const clean = name.replace(/["\\]/g, '').trim();
+    if (!clean) return;
+    const quoted = `"${clean}"`;
+    if (!parts.includes(quoted)) parts.push(quoted);
+  };
+
+  pushSafe(loadedFontFaceName);
+  pushSafe(originalFontName);
+
+  switch (fallbackFamily) {
+    case 'TimesRoman':
+      parts.push("'Times New Roman'", 'Times', 'serif');
+      break;
+    case 'Courier':
+      parts.push("'Courier New'", 'Courier', 'monospace');
+      break;
+    case 'Helvetica':
+    default:
+      parts.push('Helvetica', 'Arial', 'sans-serif');
+      break;
+  }
+  return parts.join(', ');
+}
+
 export type AnnotationKind = 'highlight' | 'underline' | 'strikeout' | 'rect' | 'ellipse' | 'note' | 'freehand';
 
 export interface TextOverlayItem {
@@ -64,8 +96,12 @@ export interface RawTextRun {
   readonly heightPt: number;
   readonly fontSizePt: number;
   readonly fontFamily: PdfStandardFamily;
+  readonly originalFontName?: string;
+  readonly loadedFontFaceName?: string;
   readonly bold: boolean;
   readonly italic: boolean;
+  readonly colorHex?: string;
+  readonly isOcr?: boolean;
 }
 
 export interface ExistingTextBlock {
@@ -75,10 +111,15 @@ export interface ExistingTextBlock {
   readonly text: string;
   readonly fontSizePt: number;
   readonly fontFamily: PdfStandardFamily;
+  readonly originalFontName?: string;
+  readonly loadedFontFaceName?: string;
   readonly bold: boolean;
   readonly italic: boolean;
+  readonly align?: TextAlign;
+  readonly lineHeightRatio?: number;
   readonly textColorHex: string;
   readonly backgroundHex: string;
+  readonly isOcr?: boolean;
 }
 
 export interface ExistingTextEdit {
@@ -91,11 +132,29 @@ export interface ExistingTextEdit {
   readonly currentText: string;
   readonly fontSizePt: number;
   readonly fontFamily: PdfStandardFamily;
+  readonly originalFontName?: string;
+  readonly loadedFontFaceName?: string;
   readonly bold: boolean;
   readonly italic: boolean;
+  readonly align?: TextAlign;
+  readonly lineHeightRatio?: number;
   readonly colorHex: string;
   readonly backgroundHex: string;
   readonly deleted: boolean;
+  readonly isOcr?: boolean;
+  readonly styleModified?: boolean;
+}
+
+export function isExistingTextEditModified(edit: ExistingTextEdit): boolean {
+  if (edit.deleted || edit.styleModified) return true;
+  if (edit.currentText !== edit.originalText) return true;
+  const eps = 0.001;
+  return (
+    Math.abs(edit.currentRect.x - edit.originalRect.x) > eps ||
+    Math.abs(edit.currentRect.y - edit.originalRect.y) > eps ||
+    Math.abs(edit.currentRect.width - edit.originalRect.width) > eps ||
+    Math.abs(edit.currentRect.height - edit.originalRect.height) > eps
+  );
 }
 
 /**
@@ -128,9 +187,16 @@ export function groupTextRunsIntoBlocks(
     baselineYPt: number;
     fontSizePt: number;
     fontFamily: PdfStandardFamily;
+    originalFontName?: string;
+    loadedFontFaceName?: string;
     bold: boolean;
     italic: boolean;
+    colorHex?: string;
+    isOcr?: boolean;
     text: string;
+    lineLefts: number[];
+    lineRights: number[];
+    lineBaselines: number[];
   }
 
   const lines: LineGroup[] = [];
@@ -151,6 +217,8 @@ export function groupTextRunsIntoBlocks(
       last.leftPt = Math.min(last.leftPt, run.leftPt);
       last.topPt = Math.min(last.topPt, run.topPt);
       last.bottomPt = Math.max(last.bottomPt, run.topPt + run.heightPt);
+      last.lineLefts[0] = last.leftPt;
+      last.lineRights[0] = last.rightPt;
     } else {
       lines.push({
         runs: [run],
@@ -161,23 +229,43 @@ export function groupTextRunsIntoBlocks(
         baselineYPt: run.baselineYPt,
         fontSizePt: run.fontSizePt,
         fontFamily: run.fontFamily,
+        originalFontName: run.originalFontName,
+        loadedFontFaceName: run.loadedFontFaceName,
         bold: run.bold,
         italic: run.italic,
+        colorHex: run.colorHex,
+        isOcr: run.isOcr,
         text: run.text,
+        lineLefts: [run.leftPt],
+        lineRights: [run.leftPt + run.widthPt],
+        lineBaselines: [run.baselineYPt],
       });
     }
   }
 
-  // Merge consecutive lines into cohesive paragraph blocks when left-aligned with normal line height
+  // Merge consecutive lines into cohesive paragraph blocks when alignment & font properties match
   const paragraphs: LineGroup[] = [];
   for (const line of lines) {
     const prev = paragraphs[paragraphs.length - 1];
     const verticalGap = prev ? line.topPt - prev.bottomPt : 9999;
+    const prevLastLeft = prev ? prev.lineLefts[prev.lineLefts.length - 1] : 0;
+    const prevLastRight = prev ? prev.lineRights[prev.lineRights.length - 1] : 0;
+    const prevCenter = (prevLastLeft + prevLastRight) / 2;
+    const lineCenter = (line.leftPt + line.rightPt) / 2;
+    const sameHorizontalAlignment =
+      Math.abs(line.leftPt - prevLastLeft) <= 10 ||
+      Math.abs(lineCenter - prevCenter) <= 8 ||
+      Math.abs(line.rightPt - prevLastRight) <= 8;
+    const sameFontName =
+      !line.originalFontName ||
+      !prev?.originalFontName ||
+      line.originalFontName === prev.originalFontName;
     const canMergeParagraph =
       prev &&
-      Math.abs(line.leftPt - prev.leftPt) <= 10 &&
+      sameHorizontalAlignment &&
       Math.abs(line.fontSizePt - prev.fontSizePt) <= 1 &&
       line.fontFamily === prev.fontFamily &&
+      sameFontName &&
       line.bold === prev.bold &&
       line.italic === prev.italic &&
       verticalGap >= -2 &&
@@ -191,17 +279,54 @@ export function groupTextRunsIntoBlocks(
       prev.rightPt = Math.max(prev.rightPt, line.rightPt);
       prev.topPt = Math.min(prev.topPt, line.topPt);
       prev.bottomPt = Math.max(prev.bottomPt, line.bottomPt);
+      prev.lineLefts.push(line.leftPt);
+      prev.lineRights.push(line.rightPt);
+      prev.lineBaselines.push(line.baselineYPt);
     } else {
-      paragraphs.push({ ...line });
+      paragraphs.push({
+        ...line,
+        lineLefts: [...line.lineLefts],
+        lineRights: [...line.lineRights],
+        lineBaselines: [...line.lineBaselines],
+      });
     }
   }
 
-  const padPt = 2;
+  const padPt = 1;
   return paragraphs.map((p, idx) => {
     const xPt = Math.max(0, p.leftPt - padPt);
     const yPt = Math.max(0, p.topPt - padPt);
     const wPt = Math.min(pageWidthPt - xPt, Math.max(12, p.rightPt - p.leftPt + padPt * 2));
     const hPt = Math.min(pageHeightPt - yPt, Math.max(10, p.bottomPt - p.topPt + padPt * 2));
+
+    let lineHeightRatio = 1.2;
+    if (p.lineBaselines.length >= 2) {
+      const deltas: number[] = [];
+      for (let li = 1; li < p.lineBaselines.length; li++) {
+        const d = p.lineBaselines[li] - p.lineBaselines[li - 1];
+        if (d > p.fontSizePt * 0.8 && d < p.fontSizePt * 2.4) {
+          deltas.push(d / Math.max(1, p.fontSizePt));
+        }
+      }
+      if (deltas.length > 0) {
+        const avg = deltas.reduce((s, v) => s + v, 0) / deltas.length;
+        lineHeightRatio = Math.round(Math.min(2.0, Math.max(1.0, avg)) * 100) / 100;
+      }
+    }
+
+    let align: TextAlign = 'left';
+    if (p.lineLefts.length >= 2) {
+      const leftSpread = Math.max(...p.lineLefts) - Math.min(...p.lineLefts);
+      const rightSpread = Math.max(...p.lineRights) - Math.min(...p.lineRights);
+      const centers = p.lineLefts.map((l, ci) => (l + p.lineRights[ci]) / 2);
+      const centerSpread = Math.max(...centers) - Math.min(...centers);
+      if (centerSpread < leftSpread * 0.5 && centerSpread <= 6) {
+        align = 'center';
+      } else if (rightSpread < leftSpread * 0.5 && rightSpread <= 6) {
+        align = 'right';
+      }
+    }
+
     return {
       id: `blk-${sourcePageIndex}-${idx}`,
       sourcePageIndex,
@@ -214,10 +339,15 @@ export function groupTextRunsIntoBlocks(
       text: p.text,
       fontSizePt: Math.round(p.fontSizePt * 10) / 10,
       fontFamily: p.fontFamily,
+      originalFontName: p.originalFontName,
+      loadedFontFaceName: p.loadedFontFaceName,
       bold: p.bold,
       italic: p.italic,
-      textColorHex: '#0f172a',
+      align,
+      lineHeightRatio,
+      textColorHex: p.colorHex ?? '#0f172a',
       backgroundHex: '#ffffff',
+      isOcr: p.isOcr,
     };
   });
 }

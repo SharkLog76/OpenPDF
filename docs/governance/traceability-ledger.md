@@ -21,6 +21,7 @@ Ce registre consigne chronologiquement l'ensemble des demandes utilisateurs exé
 | **REQ-20261207-02** | 2026-12-07 | Injection dynamique de la version applicative dans `UpdateCheckService` (suppression version figée `0.1.2`) et release v0.1.4 | COMPLÉTÉ | `fdba1cc` | `vite.config.ts`, `src/application/updater/UpdateCheckService.ts`, `tests/updater.test.ts`, `package.json`, `CHANGELOG.md`, `src-tauri/`, `docs/governance/traceability-ledger.md` |
 | **REQ-20261207-03** | 2026-12-07 | Mise à niveau Tauri `2.13.0` / `glib 0.22.11` (résolution alerte sécurité Dependabot #1) et release v0.1.5 | COMPLÉTÉ | `282b46e` | `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `.github/dependabot.yml`, `package.json`, `src-tauri/tauri.conf.json`, `CHANGELOG.md`, `docs/governance/traceability-ledger.md` |
 | **REQ-20261207-04** | 2026-12-07 | Alignement des paquets NPM `@tauri-apps/*` sur `tauri 2.13.0` / `tauri-plugin-dialog 2.9.0` (correctif pipeline release) et release v0.1.6 | COMPLÉTÉ | `592e555` | `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`, `CHANGELOG.md`, `docs/governance/traceability-ledger.md` |
+| **REQ-20261213-01** | 2026-12-13 | Correction impression PDF (`Ctrl+P` / `@media print`), préservation polices & mise en forme + OCR local (`tesseract.js`), export Word/PPTX/HTML sans doublon et release v0.2.0 | COMPLÉTÉ | `bb913e1` | `vite.config.ts`, `src/domain/`, `src/providers/`, `src/application/`, `src/adapters/ui/`, `tests/`, `docs/`, `package.json`, `CHANGELOG.md`, `src-tauri/` |
 
 ---
 
@@ -340,4 +341,29 @@ Ce registre consigne chronologiquement l'ensemble des demandes utilisateurs exé
 - **Résultat de Vérification** :
   - `npm.cmd test`, `npm.cmd run build`, `cargo test --manifest-path src-tauri/Cargo.toml` et `npx.cmd tauri build --no-bundle` validés après la dernière modification.
   - Release `v0.1.6` taguée, poussée et vérifiée sur `origin` (NAS) et `github`.
+- **Statut** : **COMPLÉTÉ**
+
+---
+
+### REQ-20261213-01 : Impression fidèle, préservation polices/mise en forme, OCR local & Export sans doublon
+- **Demandeur** : Utilisateur
+- **Date** : 13/12/2026 08:08
+- **Besoin** :
+  1. Corriger l'impression (`Ctrl+P` / Imprimer) qui imprimait l'interface OpenPDF au lieu des pages PDF.
+  2. Préserver intégralement la police d'origine, la graisse/italique, l'alignement, l'interligne et les couleurs lors de l'entrée/modification dans une zone de texte, et intégrer un OCR local (`fra` + `eng`) pour les documents numérisés.
+  3. Supprimer la duplication d'impression écran + texte lors de l'export Word, PowerPoint et HTML.
+- **Périmètre & Fichiers** :
+  - `docs/specs/viewer/print-ocr-and-export-fidelity/spec.md`
+  - `vite.config.ts`, `package.json`, `package-lock.json`
+  - `src/domain/editor.ts`, `src/domain/converter.ts`
+  - `src/providers/renderer/pdfJsRenderer.ts`, `src/providers/ocr/tesseractOcrProvider.ts`, `src/providers/mutator/pdfLibMutator.ts`, `src/providers/converter/`
+  - `src/application/converter/DocumentExportService.ts`
+  - `src/adapters/ui/App.tsx`, `AcrobatMenuBar.tsx`, `PdfPageCanvas.tsx`, `ExportFormatsModal.tsx`, `styles.css`
+  - `tests/`, `docs/`
+- **Point de Restauration / Réversibilité** :
+  - Commit de référence (`BASE_COMMIT`) : `bb913e1`
+  - Commande de rollback si nécessaire : `git reset --hard bb913e1` (ou `git revert HEAD`)
+- **Résultat de Vérification** :
+  - `npm.cmd test` (9 fichiers, 59 tests), `npm.cmd run build` (`tsc --noEmit && vite build`), `cargo test --manifest-path src-tauri/Cargo.toml` et `npx.cmd tauri build --no-bundle` validés après la dernière modification.
+  - Release `v0.2.0` taguée et synchronisée vers `origin` (NAS) et `github`.
 - **Statut** : **COMPLÉTÉ**

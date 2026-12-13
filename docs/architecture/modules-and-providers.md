@@ -11,7 +11,12 @@ Les *Providers* sont les seuls modules autorisés à manipuler des dépendances 
 ### 1.1 Rendu Visuel : `src/providers/renderer/pdfJsRenderer.ts`
 - **Dépendance** : `pdfjs-dist` (configuré avec worker web dédié et ressources statiques `/pdfjs/{wasm,cmaps,standard_fonts,iccs}/` exposées par `vite.config.ts`).
 - **Rôle** : Charger et interpréter la structure interne du PDF, décoder les flux compressés (JPEG, CCITTFax, JBIG2, JPEG2000 via `jbig2.wasm` / `openjpeg.wasm`, profils ICC via `qcms_bg.wasm`), extraire le texte pour la sélection/recherche et peindre chaque page sur un élément `<canvas>`.
-- **Résolution des actifs (`resolvePdfJsAssetUrls`)** : Fournit à `pdfjsLib.getDocument(...)` les paramètres `wasmUrl`, `cMapUrl` (`cMapPacked: true`), `standardFontDataUrl` et `iccUrl` avec slash final, résolus dynamiquement selon le contexte d'exécution (Navigateur/Tauri WebView2 vs Node/Vitest) sans forcer `useWorkerFetch: false`.
+- **Résolution des actifs (`resolvePdfJsAssetUrls`)** : Fournit à `pdfjsLib.getDocument(...)` les paramètres `wasmUrl`, `cMapUrl` (`cMapPacked: true`), `standardFontDataUrl`, `iccUrl` et `fontExtraProperties: true` (pour extraire les vrais noms de polices PDF, `@font-face` CSS `loadedName`, graisse, italique, interligne et alignement).
+- **Séparation Graphiques / Texte (`renderPageGraphicsWithoutText`)** : Génère un calque PNG ne contenant que les images et tracés non textuels (via proxy `fillText`/`strokeText` no-op) afin que les exports Office/Web ne dupliquent jamais le texte en capture d'écran.
+
+### 1.1b OCR Local Hors-Ligne : `src/providers/ocr/tesseractOcrProvider.ts`
+- **Dépendance** : `tesseract.js` avec modèles locaux `fra` (`4.0.0_best_int`) et `eng` (`4.0.0`) servis depuis `/ocr/` (`worker.min.js`, `tesseract-core-*-lstm.wasm.js`, `*.traineddata.gz`) sans aucune requête réseau externe.
+- **Rôle** : Reconnaître les blocs texte, tailles en points et attributs typographiques sur les pages PDF numérisées pour l'édition directe et les exports Word/Excel/PowerPoint/HTML/Texte.
 - **Composant clé** : Classe `PdfJsDocumentHandle` :
   - **Mise en cache LRU** : Mémorise jusqu'à 12 bitmaps de pages (`MAX_RENDER_CACHE_PAGES`) pour un affichage instantané lors du défilement.
   - **Clé de cache composite** : `pageIndex:zoom:rotation:revision`.
@@ -57,15 +62,15 @@ Les *Providers* sont les seuls modules autorisés à manipuler des dépendances 
 
 ### 1.5 Moteurs d'Exportation Multi-Formats : `src/providers/converter/`
 - **`docxExporter.ts`** :
-  - **Mode `exact-layout` (défaut recommandé)** : Reproduction 100% conforme au PDF. Sections Word aux dimensions exactes en twips (`1 pt = 20 twips`) avec marges nulles, arrière-plan graphique HD plein format ancré sous le texte (`behindDocument: true`, `wrap: NONE`) et zones de texte éditables positionnées au millimètre via `w:framePr` (`type: "absolute"`, `anchor: "page"`), préservant les polices standards, tailles, graisses et couleurs.
-  - **Mode `flowing-text`** : Conversion en flux continu avec titres Word, paragraphes fluides et détection de tableaux éditables pour les utilisateurs privilégiant la refonte documentaire.
+  - **Mode `flowing-text` (défaut recommandé)** : Document Word natif structuré avec titres, paragraphes, vrais tableaux bordés (`<w:tbl>`), polices d'origine préservées et zéro capture d'écran en doublon (image pleine page uniquement si la page est un scan sans texte).
+  - **Mode `exact-layout`** : Sections Word aux dimensions exactes en twips (`1 pt = 20 twips`) avec marges nulles, calque graphique sans texte (`graphicsOnlyPngBytes`) ancré sous le texte (`behindDocument: true`, `wrap: NONE`) et zones de texte éditables positionnées via `w:framePr`.
 - **`pptxExporter.ts`** :
-  - **Mode `exact-slides` (défaut recommandé)** : Diapositives haute fidélité avec visuel HD plein écran (`<p:pic>`) et formes textuelles éditables superposées (`<p:sp>`) à leurs coordonnées EMU exactes (`1 pt = 12700 EMU`), avec typographie (`<a:rPr>`) et couleurs préservées.
+  - **Mode `exact-slides` (défaut recommandé)** : Diapositives haute fidélité avec calque graphique sans texte (`graphicsOnlyPngBytes`) et formes textuelles éditables superposées (`<p:sp>`) à leurs coordonnées EMU exactes (`1 pt = 12700 EMU`), sans texte dupliqué.
   - **Mode `editable-text`** : Zones de texte seules repositionnées sans visuels de fond.
-  - **Mode `visual-slides`** : Diapositives visuelles HD intégrales avec transcription en notes de présentation.
+  - **Mode `visual-slides`** : Diapositives visuelles HD intégrales sans boîtes texte par-dessus, avec transcription en notes de présentation.
 - **`xlsxExporter.ts`** : Analyse les alignements tabulaires géométriques, neutralise les injections de formules CSV (`'=`, `'-`, `'@`) et produit un classeur Excel `.xlsx` strict ou un fichier CSV UTF-8 avec BOM.
 - **`webAndImageExporter.ts`** :
-  - **Export HTML haute fidélité** : Feuilles PDF autonomes aux dimensions réelles en points (`.pdf-sheet`), arrière-plan graphique HD plein format et couche de texte sélectionnable en CSS absolu, accompagnées d'une feuille de style d'impression `@media print`.
+  - **Export HTML haute fidélité** : Feuilles PDF autonomes aux dimensions réelles en points (`.pdf-sheet`), calque graphique sans texte (ou scan complet uniquement si 0 texte) et couche de texte sélectionnable en CSS absolu, accompagnées d'une feuille de style d'impression `@media print`.
   - **Export Images (PNG / JPEG)** : Rendu direct (1 page) ou archive ZIP (`fflate`) haute résolution (150 ou 300 DPI).
 
 ---

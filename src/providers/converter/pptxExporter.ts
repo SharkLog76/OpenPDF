@@ -36,10 +36,14 @@ function cleanColorHex(colorHex?: string): string {
 
 function resolvePptxFont(family?: string): string {
   if (!family) return 'Arial';
-  const lower = family.toLowerCase();
+  const clean = family.trim();
+  const lower = clean.toLowerCase();
+  if (lower === 'helvetica') return 'Arial';
+  if (lower === 'timesroman') return 'Times New Roman';
+  if (lower === 'courier') return 'Courier New';
   if (lower.includes('times') || lower.includes('serif')) return 'Times New Roman';
   if (lower.includes('courier') || lower.includes('mono')) return 'Courier New';
-  return 'Arial';
+  return clean;
 }
 
 function buildThemeXml(): string {
@@ -239,11 +243,19 @@ export function exportPagesToPptx(
     ];
 
     let shapeId = 2;
-    const includeBackdrop = (mode === 'exact-slides' || mode === 'visual-slides' || !analysis.hasText) && Boolean(src.rasterPngBytes);
+    const includeText = mode === 'exact-slides' || mode === 'editable-text';
+    // Never place a full-page text screenshot behind editable text boxes:
+    // use ONLY the text-free graphics layer when text boxes are emitted, or full raster only in visual-slides / empty scan.
+    const backdropPngBytes =
+      mode === 'visual-slides' || !analysis.hasText
+        ? src.rasterPngBytes
+        : mode === 'exact-slides'
+          ? src.graphicsOnlyPngBytes
+          : undefined;
 
-    if (includeBackdrop && src.rasterPngBytes) {
+    if (backdropPngBytes) {
       hasAnyPngMedia = true;
-      files[`ppt/media/image${slideNum}.png`] = src.rasterPngBytes;
+      files[`ppt/media/image${slideNum}.png`] = backdropPngBytes;
       slideRels.push(
         `<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image${slideNum}.png"/>`
       );
@@ -258,7 +270,6 @@ export function exportPagesToPptx(
       );
     }
 
-    const includeText = mode === 'exact-slides' || mode === 'editable-text';
     if (includeText) {
       const scaleX = slideW / Math.max(1, src.widthPt);
       const scaleY = slideH / Math.max(1, src.heightPt);
@@ -283,7 +294,7 @@ export function exportPagesToPptx(
               cyEmu,
               textClean,
               box.fontSizePt,
-              box.fontFamily,
+              box.originalFontName || box.fontFamily,
               box.colorHex ?? '0F172A',
               box.bold,
               box.italic
@@ -309,14 +320,14 @@ export function exportPagesToPptx(
               cyEmu,
               textClean,
               line.fontSizePt,
-              line.fontFamily,
+              line.originalFontName || line.fontFamily,
               line.colorHex ?? '0F172A',
               line.bold,
               line.italic
             )
           );
         }
-      } else if (!includeBackdrop) {
+      } else if (!backdropPngBytes) {
         shapes.push(
           buildTextBoxXml(
             shapeId++,

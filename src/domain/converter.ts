@@ -2,7 +2,13 @@
  * Pure Domain models and geometric layout/table inference algorithms
  * for PDF -> Office / Web / Image export (converter/pdf-export-formats).
  */
-import { groupTextRunsIntoBlocks, type ExistingTextBlock, type PdfStandardFamily, type RawTextRun } from './editor.ts';
+import {
+  groupTextRunsIntoBlocks,
+  type ExistingTextBlock,
+  type PdfStandardFamily,
+  type RawTextRun,
+  type TextAlign,
+} from './editor.ts';
 
 export type ExportFormatId =
   | 'docx'
@@ -34,7 +40,7 @@ export const EXPORT_FORMAT_CATALOG: readonly ExportFormatDescriptor[] = [
     extension: 'docx',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     filterName: 'Document Word',
-    summary: 'Rendu 100% conforme au PDF (mise en page, polices, images, dimensions exactes) avec texte éditable.',
+    summary: 'Document Word éditable natif (paragraphes, titres, tableaux, polices et graphiques sans doublon).',
   },
   {
     id: 'xlsx',
@@ -99,6 +105,7 @@ export interface ExportRequestOptions {
   readonly docxMode?: DocxExportMode;
   readonly pptxMode: PptxExportMode;
   readonly includeVisualPagesInWord?: boolean;
+  readonly enableOcr?: boolean;
   readonly rasterDpi: 150 | 300;
   readonly pageScope: ExportPageScope;
   readonly currentPageIndex: number;
@@ -110,8 +117,12 @@ export interface PdfPageExtractedContent {
   readonly heightPt: number;
   readonly runs: readonly RawTextRun[];
   readonly blocks?: readonly ExistingTextBlock[];
+  /** Full raster screenshot (used for PNG/JPEG export, visual-slides, or scanned pages without text) */
   readonly rasterPngBytes?: Uint8Array;
   readonly rasterJpegBytes?: Uint8Array;
+  /** Text-free graphics & images backdrop (no text rendered inside, preventing duplication) */
+  readonly graphicsOnlyPngBytes?: Uint8Array;
+  readonly hasNonTextGraphics?: boolean;
   readonly rasterWidthPx?: number;
   readonly rasterHeightPx?: number;
 }
@@ -125,6 +136,7 @@ export interface LayoutLine {
   readonly heightPt: number;
   readonly fontSizePt: number;
   readonly fontFamily: PdfStandardFamily;
+  readonly originalFontName?: string;
   readonly colorHex?: string;
   readonly bold: boolean;
   readonly italic: boolean;
@@ -140,6 +152,9 @@ export interface TextLayoutBox {
   readonly heightPt: number;
   readonly fontSizePt: number;
   readonly fontFamily: PdfStandardFamily;
+  readonly originalFontName?: string;
+  readonly align?: TextAlign;
+  readonly lineHeightRatio?: number;
   readonly bold: boolean;
   readonly italic: boolean;
   readonly colorHex: string;
@@ -158,6 +173,9 @@ export function extractPageLayoutBoxes(page: PdfPageExtractedContent): TextLayou
       heightPt: Math.max(10, b.rect.height * heightPt),
       fontSizePt: b.fontSizePt,
       fontFamily: b.fontFamily,
+      originalFontName: b.originalFontName,
+      align: b.align,
+      lineHeightRatio: b.lineHeightRatio,
       bold: b.bold,
       italic: b.italic,
       colorHex: b.textColorHex || '#000000',
@@ -174,6 +192,9 @@ export function extractPageLayoutBoxes(page: PdfPageExtractedContent): TextLayou
       heightPt: Math.max(10, b.rect.height * heightPt),
       fontSizePt: b.fontSizePt,
       fontFamily: b.fontFamily,
+      originalFontName: b.originalFontName,
+      align: b.align,
+      lineHeightRatio: b.lineHeightRatio,
       bold: b.bold,
       italic: b.italic,
       colorHex: b.textColorHex || '#000000',
@@ -187,6 +208,8 @@ export interface StructuredParagraph {
   readonly text: string;
   readonly headingLevel: 0 | 1 | 2 | 3;
   readonly fontSizePt: number;
+  readonly fontFamily: PdfStandardFamily;
+  readonly originalFontName?: string;
   readonly bold: boolean;
   readonly italic: boolean;
 }
@@ -341,7 +364,8 @@ export function buildStructuredLinesFromRuns(runs: readonly RawTextRun[]): Layou
           10.5
         ),
         fontFamily,
-        colorHex: undefined,
+        originalFontName: first.originalFontName,
+        colorHex: first.colorHex,
         bold: totalLen > 0 && boldWeight / totalLen >= 0.65,
         italic: totalLen > 0 && italicWeight / totalLen >= 0.65,
         text: trimmed,
@@ -386,6 +410,8 @@ export function buildStructuredParagraphs(lines: readonly LayoutLine[]): Structu
         acc.map((l) => l.fontSizePt),
         bodySize
       ),
+      fontFamily: acc[0].fontFamily,
+      originalFontName: acc[0].originalFontName,
       bold: acc.every((l) => l.bold),
       italic: acc.every((l) => l.italic),
     });

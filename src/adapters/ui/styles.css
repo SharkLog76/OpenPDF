@@ -952,3 +952,93 @@ body,
   border-color: #3b82f6;
   background: rgba(59, 130, 246, 0.12);
 }
+
+/* Dedicated Print Layer (hidden on screen, sole output in @media print) */
+.openpdf-print-layer {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 0;
+    size: auto;
+  }
+
+  html,
+  body,
+  #root {
+    height: auto !important;
+    width: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .app-shell {
+    display: block !important;
+    height: auto !important;
+    width: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
+  .app-shell.has-print-layer > :not(.openpdf-print-layer) {
+    display: none !important;
+  }
+
+  .app-shell:not(.has-print-layer) .menubar-strip,
+  .app-shell:not(.has-print-layer) .ribbon-bar,
+  .app-shell:not(.has-print-layer) .doc-tabbar,
+  .app-shell:not(.has-print-layer) .default-pdf-banner,
+  .app-shell:not(.has-print-layer) .left-sidebar,
+  .app-shell:not(.has-print-layer) .right-inspector,
+  .app-shell:not(.has-print-layer) .status-bar,
+  .app-shell:not(.has-print-layer) .toast-banner,
+  .app-shell:not(.has-print-layer) .modal-backdrop {
+    display: none !important;
+  }
+
+  .app-shell:not(.has-print-layer) .viewer-scroll {
+    overflow: visible !important;
+    height: auto !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  .openpdf-print-layer {
+    display: block !important;
+    margin: 0;
+    padding: 0;
+  }
+
+  .openpdf-print-page {
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+    width: 100vw;
+    height: 100vh;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    overflow: hidden;
+    page-break-after: always;
+    break-after: page;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  .openpdf-print-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+
+  .openpdf-print-page img {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+  }
+}

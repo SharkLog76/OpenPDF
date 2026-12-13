@@ -18,6 +18,7 @@ import {
   MousePointer,
   PenLine,
   PenTool,
+  Printer,
   Redo2,
   RotateCw,
   Save,
@@ -80,6 +81,7 @@ import {
 } from '../../providers/crypto/signatureProvider.ts';
 import {
   admitPdfFile,
+  computeSha256Hex,
   deriveNextVersionFilename,
   extractDropFileHandle,
   hasWritableDiskOrigin,
@@ -91,6 +93,7 @@ import {
   type FileOriginHandle,
 } from '../../providers/filesystem/boundedFileSystem.ts';
 import { SignatureVaultStore } from '../../providers/storage/signatureVaultStore.ts';
+import { PdfJsDocumentHandle } from '../../providers/renderer/pdfJsRenderer.ts';
 import {
   checkDefaultPdfStatusTauri,
   detachTabToNewWindowTauri,
@@ -243,6 +246,32 @@ export const App: React.FC = () => {
   const updateService = useMemo(() => new UpdateCheckService(), []);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
+
+  // Dedicated Print Layer State (full-page rasterized PDF pages rendered cleanly via @media print)
+  const [printPages, setPrintPages] = useState<
+    ReadonlyArray<{ readonly url: string; readonly widthPt: number; readonly heightPt: number }>
+  >([]);
+  const [isPreparingPrint, setIsPreparingPrint] = useState(false);
+  const printUrlsRef = useRef<string[]>([]);
+
+  const clearPrintLayer = useCallback(() => {
+    for (const u of printUrlsRef.current) {
+      URL.revokeObjectURL(u);
+    }
+    printUrlsRef.current = [];
+    setPrintPages([]);
+  }, []);
+
+  useEffect(() => {
+    const handleAfterPrint = () => {
+      clearPrintLayer();
+    };
+    window.addEventListener('afterprint', handleAfterPrint);
+    return () => {
+      window.removeEventListener('afterprint', handleAfterPrint);
+      clearPrintLayer();
+    };
+  }, [clearPrintLayer]);
 
   // Signature Vault & Global P12 identity
   const [vaultAssets, setVaultAssets] = useState<VisualSignatureAsset[]>([]);
@@ -1636,6 +1665,80 @@ export const App: React.FC = () => {
     [activeTab, compileTabOutput, exportService]
   );
 
+  const handlePrintDocument = useCallback(async () => {
+    if (!activeTab || isPreparingPrint) return;
+    setIsPreparingPrint(true);
+    clearPrintLayer();
+    let tempHandle: PdfJsDocumentHandle | null = null;
+    try {
+      const needsCompile = isTabDirty(activeTab);
+      let printRenderer = activeTab.bundle.renderer;
+      if (needsCompile) {
+        const compiled = await compileTabOutput(activeTab, false, false);
+        if (!compiled) return;
+        const sha = await computeSha256Hex(compiled);
+        const opened = await PdfJsDocumentHandle.open(compiled, sha);
+        if (!opened.ok) {
+          setBanner({ kind: 'error', text: formatDomainError(opened.error) });
+          return;
+        }
+        tempHandle = opened.value;
+        printRenderer = tempHandle;
+      }
+
+      const pageCount = printRenderer.pageCount;
+      const dpi = pageCount > 40 ? 150 : 200;
+      setBanner({ kind: 'info', text: `Préparation de l’impression (${pageCount} page(s))…` });
+
+      const urls: string[] = [];
+      const prepared: Array<{ readonly url: string; readonly widthPt: number; readonly heightPt: number }> = [];
+      for (let i = 0; i < pageCount; i++) {
+        const metrics = await printRenderer.getPageMetrics(i);
+        const rot = needsCompile ? activeTab.globalRotation : activeTab.globalRotation;
+        const rendered = await printRenderer.renderPageToRasterBytes(i, 'png', dpi, rot);
+        if (!rendered) continue;
+        const copy = new Uint8Array(rendered.bytes.byteLength);
+        copy.set(rendered.bytes);
+        const url = URL.createObjectURL(new Blob([copy.buffer], { type: 'image/png' }));
+        urls.push(url);
+        const swapped = (metrics.inherentRotation + rot) % 180 !== 0;
+        prepared.push({
+          url,
+          widthPt: swapped ? metrics.heightPt : metrics.widthPt,
+          heightPt: swapped ? metrics.widthPt : metrics.heightPt,
+        });
+        if (i % 4 === 3) {
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+
+      if (prepared.length === 0) {
+        setBanner({ kind: 'error', text: 'Impossible de préparer les pages pour l’impression.' });
+        return;
+      }
+
+      printUrlsRef.current = urls;
+      setPrintPages(prepared);
+      setBanner(null);
+
+      // Wait for React commit and image decoding before opening native print dialog
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const imgs = Array.from(document.querySelectorAll('.openpdf-print-layer img')) as HTMLImageElement[];
+      await Promise.all(
+        imgs.map((img) =>
+          typeof img.decode === 'function' ? img.decode().catch(() => undefined) : Promise.resolve()
+        )
+      );
+
+      window.print();
+    } finally {
+      setIsPreparingPrint(false);
+      if (tempHandle) {
+        await tempHandle.dispose();
+      }
+    }
+  }, [activeTab, clearPrintLayer, compileTabOutput, isPreparingPrint, isTabDirty]);
+
   // Global Acrobat / Multi-Tab keyboard shortcuts & Ctrl+Wheel PDF zoom
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1669,6 +1772,11 @@ export const App: React.FC = () => {
         e.preventDefault();
         setShowLeftPanel(true);
         setLeftTab('search');
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        void handlePrintDocument();
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
@@ -1739,6 +1847,7 @@ export const App: React.FC = () => {
     handleRequestSaveOverwriteOrPrompt,
     handleQuickSaveAsNewVersion,
     handleRequestCloseTab,
+    handlePrintDocument,
     handleUndo,
     handleRedo,
   ]);
@@ -1797,7 +1906,7 @@ export const App: React.FC = () => {
   );
 
   return (
-    <div className="app-shell">
+    <div className={printPages.length > 0 ? 'app-shell has-print-layer' : 'app-shell'}>
       {/* Hidden File Inputs */}
       <input
         ref={openFileInputRef}
@@ -1877,6 +1986,7 @@ export const App: React.FC = () => {
           setLastExportSavedLabel(null);
           setShowExportModal(true);
         }}
+        onPrintDocument={() => void handlePrintDocument()}
         onConfigureDefaultPdf={isTauriRuntime() ? () => void handleConfigureDefaultPdf() : undefined}
         canDetachActiveTab={isTauriRuntime() && tabs.length > 1}
         onDetachActiveTab={() => {
@@ -2026,6 +2136,14 @@ export const App: React.FC = () => {
             title="Exporter vers Word, Excel, PowerPoint, Images, HTML ou Texte"
           >
             <FileOutput size={13} /> Exporter
+          </button>
+          <button
+            className="tool-btn"
+            disabled={!bundle || isPreparingPrint}
+            onClick={() => void handlePrintDocument()}
+            title="Imprimer le document PDF (Ctrl+P)"
+          >
+            <Printer size={13} /> {isPreparingPrint ? 'Impression…' : 'Imprimer'}
           </button>
           <button
             className="tool-btn"
@@ -2807,6 +2925,16 @@ export const App: React.FC = () => {
               </button>
             </div>
           </div>
+        </div>
+      )}
+      {/* Dedicated Print Layer (sole element rendered under @media print) */}
+      {printPages.length > 0 && (
+        <div className="openpdf-print-layer" aria-hidden="true">
+          {printPages.map((pg, idx) => (
+            <div key={`print-pg-${idx}`} className="openpdf-print-page">
+              <img src={pg.url} alt={`Page ${idx + 1}`} />
+            </div>
+          ))}
         </div>
       )}
     </div>

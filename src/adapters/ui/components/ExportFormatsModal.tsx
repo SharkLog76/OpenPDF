@@ -55,8 +55,9 @@ export const ExportFormatsModal: React.FC<ExportFormatsModalProps> = ({
   onClose,
 }) => {
   const [format, setFormat] = useState<ExportFormatId>('docx');
-  const [docxMode, setDocxMode] = useState<DocxExportMode>('exact-layout');
+  const [docxMode, setDocxMode] = useState<DocxExportMode>('flowing-text');
   const [pptxMode, setPptxMode] = useState<PptxExportMode>('exact-slides');
+  const [enableOcr, setEnableOcr] = useState<boolean>(true);
   const [rasterDpi, setRasterDpi] = useState<150 | 300>(150);
   const [pageScope, setPageScope] = useState<ExportPageScope>('all');
 
@@ -70,6 +71,7 @@ export const ExportFormatsModal: React.FC<ExportFormatsModalProps> = ({
       docxMode,
       pptxMode,
       includeVisualPagesInWord: docxMode === 'exact-layout',
+      enableOcr,
       rasterDpi,
       pageScope,
       currentPageIndex,
@@ -163,13 +165,13 @@ export const ExportFormatsModal: React.FC<ExportFormatsModalProps> = ({
                 <input
                   type="radio"
                   name="docxMode"
-                  checked={docxMode === 'exact-layout'}
-                  onChange={() => setDocxMode('exact-layout')}
+                  checked={docxMode === 'flowing-text'}
+                  onChange={() => setDocxMode('flowing-text')}
                 />
                 <div>
-                  <strong>Mise en page exacte & fidélité 100% (Recommandé)</strong>
+                  <strong>Document Word structuré natif (Recommandé)</strong>
                   <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                    Reproduction exacte du PDF (géométrie, arrière-plans, images, vectoriels) avec zones de texte éditables superposées à leurs positions d'origine.
+                    Paragraphes, titres, vrais tableaux et polices conservées sans aucune capture d’écran en doublon.
                   </div>
                 </div>
               </label>
@@ -177,17 +179,28 @@ export const ExportFormatsModal: React.FC<ExportFormatsModalProps> = ({
                 <input
                   type="radio"
                   name="docxMode"
-                  checked={docxMode === 'flowing-text'}
-                  onChange={() => setDocxMode('flowing-text')}
+                  checked={docxMode === 'exact-layout'}
+                  onChange={() => setDocxMode('exact-layout')}
                 />
                 <div>
-                  <strong>Texte continu reflowable</strong>
+                  <strong>Mise en page positionnée (sans texte dupliqué)</strong>
                   <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                    Conversion en flux documentaire standard (titres Word, paragraphes fluides et tableaux détectés).
+                    Zones de texte positionnées aux coordonnées PDF avec calque graphique épuré (zéro texte dupliqué en arrière-plan).
                   </div>
                 </div>
               </label>
             </div>
+          )}
+
+          {format !== 'png' && format !== 'jpeg' && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', paddingTop: 2 }}>
+              <input
+                type="checkbox"
+                checked={enableOcr}
+                onChange={(e) => setEnableOcr(e.target.checked)}
+              />
+              <span>Activer l’OCR local (FR/EN) automatiquement sur les pages numérisées sans texte</span>
+            </label>
           )}
 
           {format === 'pptx' && (

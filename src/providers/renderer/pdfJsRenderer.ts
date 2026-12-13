@@ -13,6 +13,7 @@ import {
   type PdfStandardFamily,
   type RawTextRun,
 } from '../../domain/editor.ts';
+import { recognizeCanvasTextRuns } from '../ocr/tesseractOcrProvider.ts';
 import { err, ok, type Result } from '../../domain/result.ts';
 import type {
   DisplayRotation,
@@ -93,6 +94,33 @@ interface TextItemSpan {
 const MAX_CANVAS_EDGE_PX = 8192;
 const MAX_CANVAS_AREA_PX = 33_554_432; // ~134 MiB RGBA ceiling per offscreen surface
 
+interface PdfJsFontObj {
+  readonly name?: string;
+  readonly loadedName?: string;
+  readonly bold?: boolean;
+  readonly black?: boolean;
+  readonly italic?: boolean;
+  readonly isSerifFont?: boolean;
+  readonly isMonospace?: boolean;
+  readonly fallbackName?: string;
+  readonly systemFontInfo?: { readonly baseFontName?: string; readonly css?: string } | null;
+}
+
+function cleanPdfFontDisplayName(rawName: string | undefined): string | undefined {
+  if (!rawName) return undefined;
+  let cleaned = rawName.trim().replace(/^[A-Z]{6}\+/, '');
+  if (!cleaned || /^g_d\d+_f\d+$/i.test(cleaned)) return undefined;
+  cleaned = cleaned
+    .replace(/[-,](BoldItalic|BoldOblique|Bold|Italic|Oblique|Regular|Medium|Semibold|Light|Black|Heavy)$/i, '')
+    .replace(/(PSMT|PS|MT)$/i, '')
+    .trim();
+  if (!cleaned) return undefined;
+  if (/^TimesNewRoman$/i.test(cleaned)) return 'Times New Roman';
+  if (/^CourierNew$/i.test(cleaned)) return 'Courier New';
+  if (/^SegoeUI$/i.test(cleaned)) return 'Segoe UI';
+  return cleaned;
+}
+
 function clampCanvasScale(logicalWidth: number, logicalHeight: number, desiredMultiplier: number): number {
   const safeW = Math.max(1, logicalWidth);
   const safeH = Math.max(1, logicalHeight);
@@ -142,6 +170,7 @@ export class PdfJsDocumentHandle {
         data: dataCopy,
         password,
         enableXfa: false,
+        fontExtraProperties: true,
         ...assetUrls,
         maxImageSize: 67_108_864,
         canvasMaxAreaInBytes: 134_217_728,
@@ -571,10 +600,12 @@ export class PdfJsDocumentHandle {
 
   /**
    * Extracts raw PDF.js text runs and page point dimensions for both interactive text editing
-   * and Office/Web conversion workflows.
+   * and Office/Web conversion workflows, preserving embedded font names, weights, and styles.
+   * When `enableOcr` is true and a page has no embedded text layer, runs local Tesseract OCR.
    */
   async extractRawPageTextRuns(
-    pageIndex: number
+    pageIndex: number,
+    options?: { readonly enableOcr?: boolean }
   ): Promise<{ readonly widthPt: number; readonly heightPt: number; readonly runs: RawTextRun[] }> {
     if (this.disposed) {
       return { widthPt: 595.28, heightPt: 841.89, runs: [] };
@@ -582,6 +613,8 @@ export class PdfJsDocumentHandle {
 
     const page = await this.doc.getPage(pageIndex + 1);
     const viewport = page.getViewport({ scale: 1 });
+    // Populate page.commonObjs with FontFaceObject metadata (fontExtraProperties)
+    await page.getOperatorList().catch(() => undefined);
     const textContent = await page.getTextContent();
     const styles = (textContent.styles ?? {}) as Record<string, { fontFamily?: string }>;
 
@@ -597,15 +630,52 @@ export class PdfJsDocumentHandle {
       const widthPt = Math.max(2, item.width);
       const heightPt = Math.max(fontSizePt * 1.15, item.height || fontSizePt * 1.15);
 
-      const fontNameRaw = `${item.fontName ?? ''} ${styles[item.fontName ?? '']?.fontFamily ?? ''}`;
+      const fontKey = item.fontName ?? '';
+      const fontObj: PdfJsFontObj | null =
+        fontKey && page.commonObjs.has(fontKey)
+          ? (page.commonObjs.get(fontKey) as PdfJsFontObj)
+          : null;
+
+      const rawCombinedFont = [
+        fontObj?.name ?? '',
+        fontObj?.systemFontInfo?.baseFontName ?? '',
+        fontObj?.loadedName ?? '',
+        fontKey,
+        styles[fontKey]?.fontFamily ?? '',
+      ].join(' ');
+
       let fontFamily: PdfStandardFamily = 'Helvetica';
-      if (/times|serif|georgia|garamond/i.test(fontNameRaw) && !/sans/i.test(fontNameRaw)) {
-        fontFamily = 'TimesRoman';
-      } else if (/courier|mono|consolas/i.test(fontNameRaw)) {
+      if (
+        fontObj?.isMonospace ||
+        /courier|mono|consolas|menlo|dejavusansmono/i.test(rawCombinedFont)
+      ) {
         fontFamily = 'Courier';
+      } else if (
+        fontObj?.isSerifFont ||
+        (/times|serif|georgia|garamond|cambria|palatino/i.test(rawCombinedFont) &&
+          !/sans/i.test(rawCombinedFont))
+      ) {
+        fontFamily = 'TimesRoman';
       }
-      const bold = /bold|black|heavy|700|800/i.test(fontNameRaw);
-      const italic = /italic|oblique/i.test(fontNameRaw);
+
+      const bold = Boolean(
+        fontObj?.bold ||
+          fontObj?.black ||
+          /bold|black|heavy|semibold|demi|700|800/i.test(rawCombinedFont)
+      );
+      const italic = Boolean(
+        fontObj?.italic || /italic|oblique|slant/i.test(rawCombinedFont)
+      );
+
+      const originalFontName = cleanPdfFontDisplayName(
+        fontObj?.name ?? fontObj?.systemFontInfo?.baseFontName
+      );
+      const loadedFontFaceName =
+        typeof fontObj?.loadedName === 'string' &&
+        fontObj.loadedName.trim().length > 0 &&
+        !/^(Helvetica|Times|Courier)$/i.test(fontObj.loadedName)
+          ? fontObj.loadedName
+          : undefined;
 
       runs.push({
         text: item.str,
@@ -616,12 +686,123 @@ export class PdfJsDocumentHandle {
         heightPt,
         fontSizePt,
         fontFamily,
+        originalFontName,
+        loadedFontFaceName,
         bold,
         italic,
       });
     }
 
+    if (runs.length === 0 && options?.enableOcr && typeof document !== 'undefined') {
+      const scale = clampCanvasScale(viewport.width, viewport.height, 200 / 72);
+      const ocrVp = page.getViewport({ scale });
+      const ocrCanvas = document.createElement('canvas');
+      ocrCanvas.width = Math.max(1, Math.floor(ocrVp.width));
+      ocrCanvas.height = Math.max(1, Math.floor(ocrVp.height));
+      const ocrCtx = ocrCanvas.getContext('2d');
+      if (ocrCtx) {
+        ocrCtx.fillStyle = '#ffffff';
+        ocrCtx.fillRect(0, 0, ocrCanvas.width, ocrCanvas.height);
+        await page.render({ canvas: ocrCanvas, canvasContext: ocrCtx, viewport: ocrVp }).promise.catch(() => undefined);
+        const ocrRuns = await recognizeCanvasTextRuns(ocrCanvas, viewport.width, viewport.height).catch(() => []);
+        releaseCanvasSurface(ocrCanvas);
+        if (ocrRuns.length > 0) {
+          return { widthPt: viewport.width, heightPt: viewport.height, runs: ocrRuns };
+        }
+      }
+    }
+
     return { widthPt: viewport.width, heightPt: viewport.height, runs };
+  }
+
+  /**
+   * Renders ONLY non-text graphics (images, borders, backgrounds, vector drawings) by suppressing
+   * `fillText` / `strokeText` calls, so Office/HTML exports never duplicate text inside a backdrop screenshot.
+   */
+  async renderPageGraphicsWithoutText(
+    pageIndex: number,
+    dpi: number = 150
+  ): Promise<{ readonly hasNonTextGraphics: boolean; readonly bytes?: Uint8Array }> {
+    if (this.disposed || typeof document === 'undefined') {
+      return { hasNonTextGraphics: false };
+    }
+
+    const page = await this.doc.getPage(pageIndex + 1);
+    const ops = await page.getOperatorList().catch(() => null);
+    if (!ops) return { hasNonTextGraphics: false };
+
+    const graphicOps = new Set<number>([
+      pdfjsLib.OPS.paintImageXObject,
+      pdfjsLib.OPS.paintImageMaskXObject,
+      pdfjsLib.OPS.paintInlineImageXObject,
+      pdfjsLib.OPS.paintImageXObjectRepeat,
+      pdfjsLib.OPS.paintImageMaskXObjectRepeat,
+      pdfjsLib.OPS.shadingFill,
+      pdfjsLib.OPS.stroke,
+      pdfjsLib.OPS.closeStroke,
+      pdfjsLib.OPS.fill,
+      pdfjsLib.OPS.eoFill,
+      pdfjsLib.OPS.fillStroke,
+      pdfjsLib.OPS.eoFillStroke,
+      pdfjsLib.OPS.closeFillStroke,
+      pdfjsLib.OPS.closeEOFillStroke,
+    ]);
+
+    const hasGraphicsOp = ops.fnArray.some((fn) => graphicOps.has(fn));
+    if (!hasGraphicsOp) {
+      return { hasNonTextGraphics: false };
+    }
+
+    const clampedDpi = Math.min(300, Math.max(72, dpi));
+    const baseVp = page.getViewport({ scale: 1 });
+    const scale = clampCanvasScale(baseVp.width, baseVp.height, clampedDpi / 72);
+    const viewport = page.getViewport({ scale });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.floor(viewport.width));
+    canvas.height = Math.max(1, Math.floor(viewport.height));
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return { hasNonTextGraphics: false };
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const textSuppressedCtx = new Proxy(ctx, {
+      get(target, prop) {
+        if (prop === 'fillText' || prop === 'strokeText') {
+          return () => undefined;
+        }
+        const value = Reflect.get(target, prop, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+
+    await page
+      .render({ canvas, canvasContext: textSuppressedCtx, viewport })
+      .promise.catch(() => undefined);
+
+    // Check if anything non-white was actually drawn (skip blank backdrops)
+    const pixelData = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let hasVisibleGraphic = false;
+    const step = Math.max(4, Math.floor(pixelData.length / 8000) * 4);
+    for (let i = 0; i < pixelData.length; i += step) {
+      if (pixelData[i] < 248 || pixelData[i + 1] < 248 || pixelData[i + 2] < 248) {
+        hasVisibleGraphic = true;
+        break;
+      }
+    }
+
+    if (!hasVisibleGraphic) {
+      releaseCanvasSurface(canvas);
+      return { hasNonTextGraphics: false };
+    }
+
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    releaseCanvasSurface(canvas);
+    if (!blob) return { hasNonTextGraphics: false };
+
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    return { hasNonTextGraphics: true, bytes };
   }
 
   /**
@@ -630,15 +811,17 @@ export class PdfJsDocumentHandle {
   async renderPageToRasterBytes(
     pageIndex: number,
     format: 'png' | 'jpeg',
-    dpi: number = 150
+    dpi: number = 150,
+    extraRotation: DisplayRotation = 0
   ): Promise<{ readonly bytes: Uint8Array; readonly widthPx: number; readonly heightPx: number } | null> {
     if (this.disposed || typeof document === 'undefined') return null;
 
     const clampedDpi = Math.min(300, Math.max(72, dpi));
     const page = await this.doc.getPage(pageIndex + 1);
-    const baseVp = page.getViewport({ scale: 1 });
+    const totalRotation = (page.rotate + extraRotation) % 360;
+    const baseVp = page.getViewport({ scale: 1, rotation: totalRotation });
     const scale = clampCanvasScale(baseVp.width, baseVp.height, clampedDpi / 72);
-    const viewport = page.getViewport({ scale });
+    const viewport = page.getViewport({ scale, rotation: totalRotation });
 
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.floor(viewport.width));
@@ -665,14 +848,19 @@ export class PdfJsDocumentHandle {
 
   /**
    * Extracts grouped editable text blocks for "Modifier le PDF" mode,
-   * including sampled background & foreground colors per block.
+   * including sampled background & foreground colors per block and optional local OCR on scanned pages.
    */
-  async extractEditableTextBlocks(pageIndex: number): Promise<ExistingTextBlock[]> {
+  async extractEditableTextBlocks(
+    pageIndex: number,
+    options?: { readonly enableOcr?: boolean }
+  ): Promise<ExistingTextBlock[]> {
     if (this.disposed) return [];
     const cached = this.editableBlocksCache.get(pageIndex);
-    if (cached) return cached;
+    if (cached && (cached.length > 0 || !options?.enableOcr)) {
+      return cached;
+    }
 
-    const { widthPt, heightPt, runs } = await this.extractRawPageTextRuns(pageIndex);
+    const { widthPt, heightPt, runs } = await this.extractRawPageTextRuns(pageIndex, options);
     const grouped = groupTextRunsIntoBlocks(runs, pageIndex, widthPt, heightPt);
     const baseCanvas = await this.getBaseScaleCanvas(pageIndex);
     const enriched = baseCanvas
@@ -686,7 +874,9 @@ export class PdfJsDocumentHandle {
         })
       : grouped;
 
-    this.editableBlocksCache.set(pageIndex, enriched);
+    if (enriched.length > 0 || options?.enableOcr) {
+      this.editableBlocksCache.set(pageIndex, enriched);
+    }
     return enriched;
   }
 

@@ -5,6 +5,24 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.0.0/)
 
 ---
 
+## [0.2.0] - 2026-12-13
+
+### ✨ Nouveautés & Améliorations Majeures
+- **Impression PDF Fidèle (`Ctrl+P` / Menu Fichier → Imprimer…)** :
+  - Ajout d'un pipeline d'impression dédié rendant uniquement les pages PDF (incluant éditions, rotations, signatures et annotations) dans une couche `@media print` isolée, sans aucune barre d'outils ni panneau de l'interface OpenPDF.
+- **OCR Local Hors-Ligne (`tesseract.js`, Français & Anglais)** :
+  - Intégration d'un moteur OCR 100 % local sous `/ocr/` (compatible CSP `'self'`, sans appel réseau externe) actif automatiquement sur les pages numérisées sans texte en mode **Modifier texte PDF** et lors des exports bureautiques/web.
+- **Édition PDF sans Perte de Police ni de Mise en Forme** :
+  - Activation de `fontExtraProperties` et lecture de `page.commonObjs` dans `PdfJsDocumentHandle` pour préserver le nom réel de la police d'origine, la pile CSS `@font-face` native du PDF, la graisse, l'italique, l'alignement (`left`/`center`/`right`) et l'interligne réel lors de l'entrée en zone de texte et lors de l'enregistrement.
+  - Préservation intégrale du rendu vectoriel d'origine lorsqu'un bloc texte est simplement inspecté sans modification.
+
+### 🐛 Correctifs (Bug Fixes)
+- **Exports Word, PowerPoint et HTML sans Duplication** :
+  - Suppression des captures d'écran contenant déjà le texte placées derrière les zones de texte éditables.
+  - Mode Word par défaut basculé sur le document structuré natif (paragraphes, titres, tableaux bordés `<w:tbl>`, polices d'origine) et ajout d'un rendu graphique sans texte (`renderPageGraphicsWithoutText`) pour les modes positionnés (`exact-layout`, `exact-slides`, HTML).
+
+---
+
 ## [0.1.6] - 2026-12-07
 
 ### 🐛 Correctifs (Bug Fixes)

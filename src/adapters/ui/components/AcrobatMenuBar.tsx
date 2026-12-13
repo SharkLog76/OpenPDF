@@ -65,6 +65,7 @@ interface AcrobatMenuBarProps {
   readonly onMergeFiles: () => void;
   readonly onOpenProperties: () => void;
   readonly onOpenExportModal?: () => void;
+  readonly onPrintDocument?: () => void;
   readonly onConfigureDefaultPdf?: () => void;
   readonly onDetachActiveTab?: () => void;
   readonly canDetachActiveTab?: boolean;
@@ -118,6 +119,7 @@ export const AcrobatMenuBar: React.FC<AcrobatMenuBarProps> = ({
   onMergeFiles,
   onOpenProperties,
   onOpenExportModal,
+  onPrintDocument,
   onConfigureDefaultPdf,
   onDetachActiveTab,
   canDetachActiveTab,
@@ -191,6 +193,16 @@ export const AcrobatMenuBar: React.FC<AcrobatMenuBarProps> = ({
         disabled: !hasDocument || !onOpenExportModal,
         onClick: () => onOpenExportModal?.(),
       },
+      ...(onPrintDocument
+        ? [
+            {
+              label: 'Imprimer le document…',
+              shortcut: 'Ctrl+P',
+              disabled: !hasDocument,
+              onClick: onPrintDocument,
+            },
+          ]
+        : []),
       {
         label: 'Organiser & Extraire des pages…',
         disabled: !hasDocument,

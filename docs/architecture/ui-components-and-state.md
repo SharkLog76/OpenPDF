@@ -115,6 +115,7 @@ Apparaît dynamiquement au-dessus de l'élément sélectionné :
 | :--- | :--- |
 | `Ctrl + O` | Ouvrir un fichier PDF |
 | `Ctrl + S` | Enregistrer le document courant |
+| `Ctrl + P` | Imprimer uniquement les pages du document PDF (couche `@media print` dédiée) |
 | `Ctrl + Shift + S` | Enregistrer sous un nouveau nom |
 | `Ctrl + W` | Fermer l'onglet actif (avec vérification si non sauvegardé) |
 | `Ctrl + Z` | Annuler la dernière opération (Undo) |

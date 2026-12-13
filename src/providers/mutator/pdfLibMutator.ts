@@ -15,6 +15,7 @@ import {
 import { ADMISSION_LIMITS, parsePageRangeExpression, sanitizeSafeLinkUrl } from '../../contracts/schemas.ts';
 import type { DomainError } from '../../contracts/errors.ts';
 import {
+  isExistingTextEditModified,
   normalizedRectToPdfPoints,
   type AcroFormFieldDescriptor,
   type EditorDocumentState,
@@ -397,7 +398,7 @@ export async function compileEditedPdf(
       const { width: pw, height: ph } = page.getSize();
 
       const pageEdits = Object.values(editorState.existingTextEdits ?? {}).filter(
-        (ed) => ed.pageUid === pageState.uid
+        (ed) => ed.pageUid === pageState.uid && isExistingTextEditModified(ed)
       );
       for (const ed of pageEdits) {
         const origBox = normalizedRectToPdfPoints(ed.originalRect, pw, ph);
@@ -411,15 +412,27 @@ export async function compileEditedPdf(
         if (!ed.deleted && ed.currentText.length > 0 && !isCoveredByRedact(pIdx, ed.currentRect, editorState.whiteouts)) {
           const nextBox = normalizedRectToPdfPoints(ed.currentRect, pw, ph);
           const font = await getFont(ed.fontFamily, ed.bold, ed.italic);
-          page.drawText(ed.currentText, {
-            x: nextBox.x,
-            y: Math.max(4, nextBox.y + nextBox.height - ed.fontSizePt),
-            size: ed.fontSizePt,
-            font,
-            color: hexToRgbColor(ed.colorHex),
-            maxWidth: Math.max(30, nextBox.width + 8),
-            lineHeight: ed.fontSizePt * 1.25,
-          });
+          const lineRatio = ed.lineHeightRatio ?? 1.2;
+          const lineStep = ed.fontSizePt * lineRatio;
+          const lines = ed.currentText.split('\n');
+          let cursorY = Math.max(4, nextBox.y + nextBox.height - ed.fontSizePt * 0.9);
+          for (const line of lines) {
+            const lineW = font.widthOfTextAtSize(line, ed.fontSizePt);
+            let drawX = nextBox.x;
+            if (ed.align === 'center') drawX = nextBox.x + Math.max(0, (nextBox.width - lineW) / 2);
+            else if (ed.align === 'right') drawX = nextBox.x + Math.max(0, nextBox.width - lineW);
+
+            page.drawText(line, {
+              x: drawX,
+              y: Math.max(4, cursorY),
+              size: ed.fontSizePt,
+              font,
+              color: hexToRgbColor(ed.colorHex),
+              maxWidth: Math.max(30, nextBox.width + 8),
+              lineHeight: lineStep,
+            });
+            cursorY -= lineStep;
+          }
         }
       }
     }

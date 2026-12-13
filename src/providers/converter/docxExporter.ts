@@ -10,6 +10,8 @@
  *    for users who prefer a reflowable Word document.
  */
 import {
+  AlignmentType,
+  BorderStyle,
   Document,
   HeadingLevel,
   HorizontalPositionRelativeFrom,
@@ -47,16 +49,26 @@ function cleanColorHex(colorHex?: string): string {
 
 function resolveDocxFont(family?: string): string {
   if (!family) return 'Arial';
-  const lower = family.toLowerCase();
+  const clean = family.trim();
+  const lower = clean.toLowerCase();
+  if (lower === 'helvetica') return 'Arial';
+  if (lower === 'timesroman') return 'Times New Roman';
+  if (lower === 'courier') return 'Courier New';
   if (lower.includes('times') || lower.includes('serif')) return 'Times New Roman';
   if (lower.includes('courier') || lower.includes('mono')) return 'Courier New';
-  return 'Arial';
+  return clean;
+}
+
+function resolveDocxAlign(align?: 'left' | 'center' | 'right') {
+  if (align === 'center') return AlignmentType.CENTER;
+  if (align === 'right') return AlignmentType.RIGHT;
+  return AlignmentType.LEFT;
 }
 
 export async function exportPagesToDocx(
   pages: readonly PdfPageExtractedContent[],
   docTitle: string,
-  modeOrIncludeVisual: boolean | DocxExportMode = 'exact-layout'
+  modeOrIncludeVisual: boolean | DocxExportMode = 'flowing-text'
 ): Promise<{ readonly bytes: Uint8Array; readonly analyses: StructuredPageAnalysis[] }> {
   const analyses: StructuredPageAnalysis[] = pages.map((p) => analyzeExtractedPage(p));
   const mode: DocxExportMode =
@@ -81,15 +93,20 @@ export async function exportPagesToDocx(
 
       const sectionChildren: (Paragraph | Table)[] = [];
 
-      // 1. High-resolution raster backdrop (all vector graphics, logos, borders, backgrounds)
-      if (sourcePage.rasterPngBytes) {
+      // 1. Only attach a TEXT-FREE graphics backdrop when text exists (never duplicate text in a screenshot),
+      //    or fall back to full page raster only on pure scanned pages with zero extracted text.
+      const backdropBytes = analysis.hasText
+        ? sourcePage.graphicsOnlyPngBytes
+        : sourcePage.graphicsOnlyPngBytes ?? sourcePage.rasterPngBytes;
+
+      if (backdropBytes) {
         sectionChildren.push(
           new Paragraph({
             spacing: { before: 0, after: 0 },
             children: [
               new ImageRun({
                 type: 'png',
-                data: sourcePage.rasterPngBytes,
+                data: backdropBytes,
                 transformation: {
                   width: Math.round(widthPt * (96 / 72)),
                   height: Math.round(heightPt * (96 / 72)),
@@ -126,9 +143,10 @@ export async function exportPagesToDocx(
           const yTwips = Math.round(Math.max(0, box.topPt) * 20);
           const wTwips = Math.round(Math.max(20, box.widthPt) * 20);
           const hTwips = Math.round(Math.max(12, box.heightPt) * 20);
-          const fontName = resolveDocxFont(box.fontFamily);
+          const fontName = resolveDocxFont(box.originalFontName || box.fontFamily);
           const fontSizeHalfPt = Math.round(Math.max(6, Math.min(72, box.fontSizePt)) * 2);
           const color = cleanColorHex(box.colorHex);
+          const lineTwips = Math.round(box.fontSizePt * (box.lineHeightRatio ?? 1.2) * 20);
 
           const textRuns: TextRun[] = [];
           const parts = textClean.split('\n');
@@ -152,6 +170,7 @@ export async function exportPagesToDocx(
           if (textRuns.length > 0) {
             sectionChildren.push(
               new Paragraph({
+                alignment: resolveDocxAlign(box.align),
                 frame: {
                   type: 'absolute',
                   position: { x: xTwips, y: yTwips },
@@ -160,7 +179,7 @@ export async function exportPagesToDocx(
                   anchor: { horizontal: 'page', vertical: 'page' },
                   wrap: 'none',
                 },
-                spacing: { before: 0, after: 0, line: Math.round(box.fontSizePt * 24) },
+                spacing: { before: 0, after: 0, line: lineTwips },
                 children: textRuns,
               })
             );
@@ -189,7 +208,7 @@ export async function exportPagesToDocx(
               children: [
                 new TextRun({
                   text: textClean,
-                  font: resolveDocxFont(line.fontFamily),
+                  font: resolveDocxFont(line.originalFontName || line.fontFamily),
                   size: Math.round(Math.max(6, Math.min(72, line.fontSizePt)) * 2),
                   bold: line.bold,
                   italics: line.italic,
@@ -249,7 +268,7 @@ export async function exportPagesToDocx(
     return { bytes: new Uint8Array(arrayBuffer), analyses };
   }
 
-  // Fallback / alternative: flowing-text mode
+  // Structured native Word document mode (flowing paragraphs, real Word tables, preserved fonts, zero duplicate screenshots)
   const children: Array<Paragraph | Table> = [];
 
   for (let i = 0; i < analyses.length; i++) {
@@ -262,8 +281,17 @@ export async function exportPagesToDocx(
 
     const looksTabular = analysis.columnCount >= 2 && analysis.tableRows.length >= 2;
     if (looksTabular) {
+      const cellBorder = { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' };
       const table = new Table({
         width: { size: 100, type: WidthType.PERCENTAGE },
+        borders: {
+          top: cellBorder,
+          bottom: cellBorder,
+          left: cellBorder,
+          right: cellBorder,
+          insideHorizontal: cellBorder,
+          insideVertical: cellBorder,
+        },
         rows: analysis.tableRows.map(
           (row, rIdx) =>
             new TableRow({
@@ -272,9 +300,13 @@ export async function exportPagesToDocx(
                   new TableCell({
                     children: [
                       new Paragraph({
+                        spacing: { before: 40, after: 40 },
                         children: [
                           new TextRun({
                             text: sanitizeXmlText(cellText),
+                            font: resolveDocxFont(
+                              analysis.lines[rIdx]?.originalFontName || analysis.lines[rIdx]?.fontFamily
+                            ),
                             bold: rIdx === 0,
                             size: 20,
                           }),
@@ -305,9 +337,10 @@ export async function exportPagesToDocx(
             children: [
               new TextRun({
                 text: sanitizeXmlText(para.text),
+                font: resolveDocxFont(para.originalFontName || para.fontFamily),
                 bold: para.bold || para.headingLevel > 0,
                 italics: para.italic,
-                size: Math.round(Math.min(44, Math.max(16, para.fontSizePt * 2))),
+                size: Math.round(Math.min(48, Math.max(16, para.fontSizePt * 2))),
               }),
             ],
           })

@@ -102,20 +102,31 @@ describe('converter/pdf-export-formats — Analyse géométrique & Export Word/E
     expect(scanAnalysis.unknownReason).toContain('aucun flux texte extractible');
   });
 
-  it('génère un fichier Word (.docx) haute fidélité exact-layout avec framePr et image d’arrière-plan', async () => {
-    const resExact = await exportPagesToDocx([SAMPLE_PAGE_1], 'Rapport.pdf', 'exact-layout');
-    const unzipped = unzipSync(resExact.bytes);
-    expect(Object.keys(unzipped)).toContain('word/document.xml');
-    const docXml = strFromU8(unzipped['word/document.xml']);
-    expect(docXml).toContain('Licence Pro');
-    expect(docXml).toContain('1250.50');
-    expect(docXml).toContain('w:framePr');
-    expect(docXml).toContain('behindDoc="1"');
-
-    // Flowing text mode works as well
+  it('génère un fichier Word (.docx) sans capture d’écran en doublon et supporte exact-layout avec calque graphique sans texte', async () => {
+    // 1. Default structured Word mode: real tables/paragraphs, zero behindDoc screenshot
     const resFlowing = await exportPagesToDocx([SAMPLE_PAGE_1], 'Rapport.pdf', 'flowing-text');
     const flowingXml = strFromU8(unzipSync(resFlowing.bytes)['word/document.xml']);
     expect(flowingXml).toContain('Licence Pro');
+    expect(flowingXml).not.toContain('behindDoc="1"');
+
+    // 2. Exact-layout when only rasterPngBytes (containing text) is present -> MUST NOT embed duplicate screenshot
+    const resExactNoGfx = await exportPagesToDocx([SAMPLE_PAGE_1], 'Rapport.pdf', 'exact-layout');
+    const exactNoGfxZip = unzipSync(resExactNoGfx.bytes);
+    const exactNoGfxXml = strFromU8(exactNoGfxZip['word/document.xml']);
+    expect(exactNoGfxXml).toContain('Licence Pro');
+    expect(exactNoGfxXml).toContain('w:framePr');
+    expect(exactNoGfxXml).not.toContain('behindDoc="1"');
+
+    // 3. Exact-layout with explicit text-free graphicsOnlyPngBytes -> embeds graphics backdrop cleanly
+    const pageWithTextFreeGfx: PdfPageExtractedContent = {
+      ...SAMPLE_PAGE_1,
+      graphicsOnlyPngBytes: SAMPLE_PAGE_1.rasterPngBytes,
+      hasNonTextGraphics: true,
+    };
+    const resExactWithGfx = await exportPagesToDocx([pageWithTextFreeGfx], 'Rapport.pdf', 'exact-layout');
+    const exactWithGfxXml = strFromU8(unzipSync(resExactWithGfx.bytes)['word/document.xml']);
+    expect(exactWithGfxXml).toContain('w:framePr');
+    expect(exactWithGfxXml).toContain('behindDoc="1"');
   });
 
   it('génère un classeur Excel (.xlsx) strict avec feuilles, types numériques et un CSV UTF-8 FR', () => {
@@ -155,16 +166,27 @@ describe('converter/pdf-export-formats — Analyse géométrique & Export Word/E
     expect(formulaText).toContain("'@SUM(A1)");
   });
 
-  it('génère une présentation PowerPoint (.pptx) en mode exact-slides, editable-text et visual-slides', () => {
-    // Mode exact-slides (défaut haute fidélité)
-    const exactPptx = exportPagesToPptx([SAMPLE_PAGE_1], 'exact-slides');
+  it('génère une présentation PowerPoint (.pptx) sans duplication de texte en exact-slides, editable-text et visual-slides', () => {
+    // Mode exact-slides with text-only page (no graphicsOnlyPngBytes): must NOT embed duplicate raster screenshot
+    const exactPptxNoGfx = exportPagesToPptx([SAMPLE_PAGE_1], 'exact-slides');
+    const exactNoGfxZip = unzipSync(exactPptxNoGfx.bytes);
+    expect(Object.keys(exactNoGfxZip)).toContain('ppt/slides/slide1.xml');
+    expect(Object.keys(exactNoGfxZip)).not.toContain('ppt/media/image1.png');
+    const exactNoGfxSlide1 = strFromU8(exactNoGfxZip['ppt/slides/slide1.xml']);
+    expect(exactNoGfxSlide1).not.toContain('<p:pic>');
+    expect(exactNoGfxSlide1).toContain('<p:sp>');
+    expect(exactNoGfxSlide1).toContain('Rapport Trimestriel');
+
+    // Mode exact-slides with text-free graphicsOnlyPngBytes: embeds graphic layer + text boxes
+    const exactPptx = exportPagesToPptx(
+      [{ ...SAMPLE_PAGE_1, graphicsOnlyPngBytes: SAMPLE_PAGE_1.rasterPngBytes, hasNonTextGraphics: true }],
+      'exact-slides'
+    );
     const exactZip = unzipSync(exactPptx.bytes);
-    expect(Object.keys(exactZip)).toContain('ppt/slides/slide1.xml');
     expect(Object.keys(exactZip)).toContain('ppt/media/image1.png');
     const exactSlide1 = strFromU8(exactZip['ppt/slides/slide1.xml']);
     expect(exactSlide1).toContain('<p:pic>');
     expect(exactSlide1).toContain('<p:sp>');
-    expect(exactSlide1).toContain('Rapport Trimestriel');
 
     const editablePptx = exportPagesToPptx([SAMPLE_PAGE_1], 'editable-text');
     const editZip = unzipSync(editablePptx.bytes);
