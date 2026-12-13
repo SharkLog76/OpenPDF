@@ -978,6 +978,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                   fontStyle: resolved.italic ? 'italic' : 'normal',
                   textAlign: resolvedAlign,
                   lineHeight: resolvedLineHeight,
+                  border: isEditing ? 'none' : undefined,
                   pointerEvents: 'auto',
                   zIndex: isSelected || isEditing ? 12 : 8,
                   background: isSelected && !isEditing ? 'rgba(59, 130, 246, 0.08)' : 'transparent',
@@ -1006,6 +1007,7 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                 {isEditing ? (
                   <textarea
                     autoFocus
+                    rows={Math.max(1, resolved.currentText.split('\n').length)}
                     value={resolved.currentText}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => e.stopPropagation()}
@@ -1021,7 +1023,8 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                     onBlur={() => setEditingExistingKey(null)}
                     style={{
                       display: 'block',
-                      width: '100%',
+                      width: 'calc(100% + 14px)',
+                      minWidth: '100%',
                       minHeight: `${Math.max(14, resolved.fontSizePt * zoom * resolvedLineHeight)}px`,
                       height: '100%',
                       margin: 0,
@@ -1037,13 +1040,21 @@ export const PdfPageCanvas: React.FC<PdfPageCanvasProps> = ({
                       textAlign: 'inherit',
                       lineHeight: resolvedLineHeight,
                       letterSpacing: 'normal',
+                      whiteSpace: 'pre-wrap',
                       overflow: 'hidden',
                       resize: 'both',
                       boxSizing: 'border-box',
                     }}
                   />
                 ) : isModified ? (
-                  <div style={{ whiteSpace: 'pre-wrap' }}>{resolved.currentText}</div>
+                  <div
+                    style={{
+                      whiteSpace: 'pre-wrap',
+                      minWidth: 'calc(100% + 10px)',
+                    }}
+                  >
+                    {resolved.currentText}
+                  </div>
                 ) : null}
 
                 {(isSelected || isEditing) && (

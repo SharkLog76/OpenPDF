@@ -4,7 +4,8 @@ mod window_manager;
 
 use pdf_io::{
     extract_launch_pdf_paths, extract_launch_pdf_paths_with_cwd, read_pdf_file_bounded_impl,
-    write_binary_file_atomic_impl, write_pdf_atomic_impl, LoadedPdfFile, WrittenPdfResult,
+    read_windows_font_bytes_impl, write_binary_file_atomic_impl, write_pdf_atomic_impl,
+    LoadedPdfFile, WrittenPdfResult,
 };
 use std::path::Path;
 use tauri::Emitter;
@@ -34,6 +35,17 @@ async fn write_binary_file_atomic(path: String, bytes: Vec<u8>) -> Result<Writte
     tauri::async_runtime::spawn_blocking(move || write_binary_file_atomic_impl(Path::new(&path), &bytes))
         .await
         .map_err(|e| format!("ConversionFailed: Echec ecriture export ({})", e))?
+}
+
+#[tauri::command]
+async fn read_windows_font_bytes(
+    family: String,
+    bold: bool,
+    italic: bool,
+) -> Result<Option<Vec<u8>>, String> {
+    tauri::async_runtime::spawn_blocking(move || read_windows_font_bytes_impl(&family, bold, italic))
+        .await
+        .map_err(|e| format!("ReadFailed: Echec lecture police ({})", e))?
 }
 
 #[tauri::command]
@@ -106,6 +118,7 @@ pub fn run() {
             read_pdf_file_bounded,
             write_pdf_atomic,
             write_binary_file_atomic,
+            read_windows_font_bytes,
             window_manager::take_window_launch_payload,
             window_manager::detach_tab_to_new_window,
             window_manager::open_path_in_new_window,

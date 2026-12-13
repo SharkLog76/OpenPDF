@@ -397,3 +397,35 @@ export async function openExternalUrl(
     window.open(url, '_blank', 'noopener,noreferrer');
   }
 }
+
+const systemFontBytesCache = new Map<string, Uint8Array | null>();
+
+export async function readSystemFontBytesTauri(
+  family: string,
+  bold: boolean,
+  italic: boolean,
+  deps: TauriBridgeDeps = DEFAULT_DEPS
+): Promise<Uint8Array | null> {
+  if (!deps.isTauri()) return null;
+  const cacheKey = `${family.trim().toLowerCase()}:${bold ? 'B' : ''}${italic ? 'I' : ''}`;
+  if (systemFontBytesCache.has(cacheKey)) {
+    return systemFontBytesCache.get(cacheKey) ?? null;
+  }
+  try {
+    const raw = await deps.invokeFn<number[] | null>('read_windows_font_bytes', {
+      family,
+      bold,
+      italic,
+    });
+    const bytes = raw && raw.length > 0 ? new Uint8Array(raw) : null;
+    if (systemFontBytesCache.size >= 48) {
+      const oldest = systemFontBytesCache.keys().next().value;
+      if (oldest !== undefined) systemFontBytesCache.delete(oldest);
+    }
+    systemFontBytesCache.set(cacheKey, bytes);
+    return bytes;
+  } catch {
+    systemFontBytesCache.set(cacheKey, null);
+    return null;
+  }
+}

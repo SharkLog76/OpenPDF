@@ -13,6 +13,7 @@ Les *Providers* sont les seuls modules autorisés à manipuler des dépendances 
 - **Rôle** : Charger et interpréter la structure interne du PDF, décoder les flux compressés (JPEG, CCITTFax, JBIG2, JPEG2000 via `jbig2.wasm` / `openjpeg.wasm`, profils ICC via `qcms_bg.wasm`), extraire le texte pour la sélection/recherche et peindre chaque page sur un élément `<canvas>`.
 - **Résolution des actifs (`resolvePdfJsAssetUrls`)** : Fournit à `pdfjsLib.getDocument(...)` les paramètres `wasmUrl`, `cMapUrl` (`cMapPacked: true`), `standardFontDataUrl`, `iccUrl` et `fontExtraProperties: true` (pour extraire les vrais noms de polices PDF, `@font-face` CSS `loadedName`, graisse, italique, interligne et alignement).
 - **Séparation Graphiques / Texte (`renderPageGraphicsWithoutText`)** : Génère un calque PNG ne contenant que les images et tracés non textuels (via proxy `fillText`/`strokeText` no-op) afin que les exports Office/Web ne dupliquent jamais le texte en capture d'écran.
+- **Échantillonnage colorimétrique haute résolution (`sampleBoxColors`)** : Rendu hors écran à 144 DPI (`scale = 2`) et histogramme pondéré des pixels d'encre avant-plan pour détecter fidèlement la couleur de texte et la couleur d'arrière-plan.
 
 ### 1.1b OCR Local Hors-Ligne : `src/providers/ocr/tesseractOcrProvider.ts`
 - **Dépendance** : `tesseract.js` avec modèles locaux `fra` (`4.0.0_best_int`) et `eng` (`4.0.0`) servis depuis `/ocr/` (`worker.min.js`, `tesseract-core-*-lstm.wasm.js`, `*.traineddata.gz`) sans aucune requête réseau externe.
@@ -24,14 +25,14 @@ Les *Providers* sont les seuls modules autorisés à manipuler des dépendances 
   - **Libération explicite (`destroy()`)** : Nettoie les workers et détruit l'instance PDF.js à la fermeture du document.
 
 ### 1.2 Mutation Structurelle & Édition : `src/providers/mutator/pdfLibMutator.ts`
-- **Dépendance** : `pdf-lib`.
+- **Dépendances** : `pdf-lib` et `@pdf-lib/fontkit`.
 - **Rôle** : Appliquer les modifications métier au document original et produire le nouveau binaire sérialisé.
-- **Fonction maîtresse : `compileEditedPdf(originalBytes, state)`** :
+- **Fonction maîtresse : `compileEditedPdf(originalBytes, state, options)`** :
   1. Charge les octets d'origine dans un `PDFDocument`.
   2. **Réorganisation & Suppression** : Applique l'ordre spécifié dans `state.pageOrder` et exclut les pages présentes dans `state.deletedPageIndices`.
   3. **Rotations** : Ajuste les angles de vue page par page (`state.pageRotations`).
   4. **Biffures & Caviardage (`whiteouts`)** : Trace des rectangles opaques (blancs ou noirs) pour masquer définitivement les zones sensibles sous-jacentes.
-  5. **Incrustation de Texte (`textOverlays`)** : Embarque les polices standards (`StandardFonts.Helvetica`, `TimesRoman`, `Courier`), calcule la taille en points et écrit le texte avec couleur et alignement.
+  5. **Incrustation de Texte (`existingTextEdits` & `texts`)** : Utilise un `SystemFontBytesResolver` injecté (`readSystemFontBytesTauri` → commande Rust sécurisée `read_windows_font_bytes` à liste blanche sous `%SystemRoot%\Fonts\`) pour embarquer de vraies polices TrueType Unicode via `@pdf-lib/fontkit` (sous-ensemble léger) avec repli sécurisé `StandardFonts` et normalisation des glyphes non WinAnsi.
   6. **Annotations Graphiques** : Surlignages translucides, rectangles, ellipses, notes et tracés manuscrits.
   7. **Champs de Formulaire (`AcroForm`)** : Met à jour les valeurs des champs textuels, cases à cocher et menus déroulants.
   8. **Filigranes et En-têtes/Pieds de page** : Dessine les éléments récurrents sur chaque page sélectionnée.
@@ -62,8 +63,8 @@ Les *Providers* sont les seuls modules autorisés à manipuler des dépendances 
 
 ### 1.5 Moteurs d'Exportation Multi-Formats : `src/providers/converter/`
 - **`docxExporter.ts`** :
-  - **Mode `flowing-text` (défaut recommandé)** : Document Word natif structuré avec titres, paragraphes, vrais tableaux bordés (`<w:tbl>`), polices d'origine préservées et zéro capture d'écran en doublon (image pleine page uniquement si la page est un scan sans texte).
-  - **Mode `exact-layout`** : Sections Word aux dimensions exactes en twips (`1 pt = 20 twips`) avec marges nulles, calque graphique sans texte (`graphicsOnlyPngBytes`) ancré sous le texte (`behindDocument: true`, `wrap: NONE`) et zones de texte éditables positionnées via `w:framePr`.
+  - **Mode `flowing-text` (défaut recommandé)** : Document Word natif structuré segmentant chaque page (`segmentPageIntoFlowBlocks`) en une alternance fidèle de titres, paragraphes (polices, tailles et couleurs conservées) et vrais tableaux bordés proportionnels (`<w:tbl>` uniquement sur les régions multi-lignes tabulaires), sans capture d'écran en doublon.
+  - **Mode `exact-layout`** : Sections Word aux dimensions exactes en twips (`1 pt = 20 twips`) avec marges nulles, calque graphique sans texte (`graphicsOnlyPngBytes`) ancré sous le texte (`behindDocument: true`, `wrap: NONE`) et zones de texte éditables positionnées via `w:framePr` avec marge de tolérance anti-trucature/retour à la ligne.
 - **`pptxExporter.ts`** :
   - **Mode `exact-slides` (défaut recommandé)** : Diapositives haute fidélité avec calque graphique sans texte (`graphicsOnlyPngBytes`) et formes textuelles éditables superposées (`<p:sp>`) à leurs coordonnées EMU exactes (`1 pt = 12700 EMU`), sans texte dupliqué.
   - **Mode `editable-text`** : Zones de texte seules repositionnées sans visuels de fond.

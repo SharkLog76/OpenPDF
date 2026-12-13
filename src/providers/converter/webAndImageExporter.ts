@@ -72,7 +72,7 @@ export function exportPagesToHtml(
           const escaped = escapeXml(b.text).replace(/\n/g, '<br/>');
 
           textSpans.push(
-            `<div class="pdf-text-box" style="left:${b.leftPt.toFixed(2)}pt;top:${b.topPt.toFixed(2)}pt;width:${Math.max(20, b.widthPt).toFixed(2)}pt;min-height:${Math.max(10, b.heightPt).toFixed(2)}pt;font-size:${b.fontSizePt.toFixed(1)}pt;font-family:${font};color:${color};font-weight:${weight};font-style:${style};text-align:${align};line-height:${lineH};">${escaped}</div>`
+            `<div class="pdf-text-box" style="left:${b.leftPt.toFixed(2)}pt;top:${b.topPt.toFixed(2)}pt;width:${Math.min(widthPt - Math.max(0, b.leftPt), Math.max(20, b.widthPt * 1.1 + 6)).toFixed(2)}pt;min-height:${Math.max(10, b.heightPt).toFixed(2)}pt;font-size:${b.fontSizePt.toFixed(1)}pt;font-family:${font};color:${color};font-weight:${weight};font-style:${style};text-align:${align};line-height:${lineH};">${escaped}</div>`
           );
         }
       } else if (a.lines.length > 0) {
@@ -84,7 +84,7 @@ export function exportPagesToHtml(
           const escaped = escapeXml(l.text);
 
           textSpans.push(
-            `<div class="pdf-text-box" style="left:${l.leftPt.toFixed(2)}pt;top:${l.topPt.toFixed(2)}pt;width:${Math.max(20, l.widthPt).toFixed(2)}pt;min-height:${Math.max(10, l.heightPt).toFixed(2)}pt;font-size:${l.fontSizePt.toFixed(1)}pt;font-family:${font};color:${color};font-weight:${weight};font-style:${style};">${escaped}</div>`
+            `<div class="pdf-text-box" style="left:${l.leftPt.toFixed(2)}pt;top:${l.topPt.toFixed(2)}pt;width:${Math.min(widthPt - Math.max(0, l.leftPt), Math.max(20, l.widthPt * 1.1 + 6)).toFixed(2)}pt;min-height:${Math.max(10, l.heightPt).toFixed(2)}pt;font-size:${l.fontSizePt.toFixed(1)}pt;font-family:${font};color:${color};font-weight:${weight};font-style:${style};">${escaped}</div>`
           );
         }
       }

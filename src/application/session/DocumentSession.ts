@@ -9,6 +9,7 @@ import type {
   AcroFormFieldDescriptor,
   EditCommand,
   EditorDocumentState,
+  SystemFontBytesResolver,
 } from '../../domain/editor.ts';
 import { err, ok, type Result } from '../../domain/result.ts';
 import type {
@@ -62,6 +63,11 @@ export interface OpenedSessionBundle {
 
 export class DocumentSessionService {
   private activeRenderer: PdfJsDocumentHandle | null = null;
+  private readonly fontBytesResolver?: SystemFontBytesResolver;
+
+  constructor(fontBytesResolver?: SystemFontBytesResolver) {
+    this.fontBytesResolver = fontBytesResolver;
+  }
 
   async openFromBytes(
     rawBytes: Uint8Array,
@@ -147,6 +153,7 @@ export class DocumentSessionService {
     const compiled = await compileEditedPdf(sourceBytes, editorState, {
       flattenForms,
       visualSignatures,
+      fontBytesResolver: this.fontBytesResolver,
     });
     if (!compiled.ok) return err(compiled.error);
 

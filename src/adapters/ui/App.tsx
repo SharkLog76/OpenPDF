@@ -104,6 +104,7 @@ import {
   overwritePdfAtPathTauri,
   pickOpenPdfTauri,
   readPdfAtPathTauri,
+  readSystemFontBytesTauri,
   registerAndOpenDefaultPdfSettingsTauri,
   saveAsPdfTauri,
   saveExportFileTauri,
@@ -366,7 +367,7 @@ export const App: React.FC = () => {
       const existingTarget = options?.targetTabId
         ? tabsRef.current.find((t) => t.id === options.targetTabId)
         : undefined;
-      const service = existingTarget?.sessionService ?? new DocumentSessionService();
+      const service = existingTarget?.sessionService ?? new DocumentSessionService(readSystemFontBytesTauri);
 
       const res = await service.openFromBytes(
         rawBytes,
@@ -693,7 +694,7 @@ export const App: React.FC = () => {
   }, [openFromBytes]);
 
   const handleOpenSample = useCallback(async () => {
-    const tempService = new DocumentSessionService();
+    const tempService = new DocumentSessionService(readSystemFontBytesTauri);
     const res = await tempService.openSampleDocument();
     if (!res.ok) {
       await tempService.dispose();
@@ -762,7 +763,7 @@ export const App: React.FC = () => {
   }, [handleOpenSample]);
 
   const handleNewBlankDocument = useCallback(async () => {
-    const tempService = new DocumentSessionService();
+    const tempService = new DocumentSessionService(readSystemFontBytesTauri);
     const res = await tempService.openBlankDocument();
     if (!res.ok) {
       await tempService.dispose();

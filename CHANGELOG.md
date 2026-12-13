@@ -5,6 +5,24 @@ Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.0.0/)
 
 ---
 
+## [0.2.1] - 2026-12-13
+
+### 🔒 Sécurité & Dépendances (Dependabot)
+- Mise à niveau de `node-forge` (`1.4.4`), `docx` (`9.16.2`), `fflate` (`0.8.4`), `lucide-react` (`1.91.0`), `vitest` (`5.1.2`), `vite` (`8.3.8`), `@vitejs/plugin-react` (`6.3.1`), `typescript` (`7.0.2`), `@tauri-apps/cli` (`2.13.1`) et `@types/react` (`19.3.3`), résolvant l'ensemble des vulnérabilités NPM signalées (`0 vulnerabilities`).
+- Ajout de `@pdf-lib/fontkit` (`1.1.1`) pour l'embarquement de polices TrueType Unicode à l'enregistrement des PDF modifiés.
+
+### ✨ Qualité Typographique & Exports Bureautiques
+- **Fidélité des Polices & Mise en Forme à l'Édition PDF** :
+  - Normalisation canonique des noms de polices PDF (`normalizePdfFontName`, ex. `ABCDEE+TimesNewRomanPS-BoldMT` → `Times New Roman`, `SegoeUI-Semibold` → `Segoe UI`) partagée entre éditeur, exports Word/PowerPoint/HTML et mutateur PDF.
+  - Priorité donnée à la police système complète dans la zone de saisie (`buildCssFontStack`) et élargissement horizontal anti-retour à la ligne dans `<textarea>` pour éviter tout saut de mise en forme lors de l'entrée en édition.
+  - Échantillonnage de la couleur d'encre à 144 DPI par histogramme pondéré (`sampleBoxColors`) au lieu d'un pixel isolé.
+  - Lecture sécurisée par liste blanche des fichiers `.ttf` sous `%SystemRoot%\Fonts\` (`read_windows_font_bytes` en Rust) et embarquement `@pdf-lib/fontkit` + protection contre les glyphes non WinAnsi (`\u202F`, ligatures, symboles) lors de la compilation PDF.
+- **Exports Word (`.docx`), PowerPoint (`.pptx`) & HTML** :
+  - Segmentation mixte par région (`segmentPageIntoFlowBlocks`) dans l'export Word `flowing-text` : les titres, paragraphes, couleurs, tailles et polices sont conservés aux côtés de vrais tableaux à colonnes proportionnelles sans transformer toute la page en un tableau géant.
+  - Tolérance de largeur sur les blocs positionnés Word (`w:framePr`), PowerPoint et HTML pour éviter le rognage et les retours à la ligne intempestifs.
+
+---
+
 ## [0.2.0] - 2026-12-13
 
 ### ✨ Nouveautés & Améliorations Majeures

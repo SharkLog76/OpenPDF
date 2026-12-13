@@ -210,9 +210,27 @@ export interface StructuredParagraph {
   readonly fontSizePt: number;
   readonly fontFamily: PdfStandardFamily;
   readonly originalFontName?: string;
+  readonly colorHex?: string;
   readonly bold: boolean;
   readonly italic: boolean;
 }
+
+export type FlowBlock =
+  | {
+      readonly kind: 'paragraphs';
+      readonly paragraphs: readonly StructuredParagraph[];
+    }
+  | {
+      readonly kind: 'table';
+      readonly rows: readonly (readonly string[])[];
+      readonly columnCount: number;
+      readonly columnWidthsPct: readonly number[];
+      readonly fontFamily: PdfStandardFamily;
+      readonly originalFontName?: string;
+      readonly fontSizePt: number;
+      readonly colorHex?: string;
+      readonly firstRowBold: boolean;
+    };
 
 export interface StructuredPageAnalysis {
   readonly pageIndex: number;
@@ -412,6 +430,7 @@ export function buildStructuredParagraphs(lines: readonly LayoutLine[]): Structu
       ),
       fontFamily: acc[0].fontFamily,
       originalFontName: acc[0].originalFontName,
+      colorHex: acc[0].colorHex,
       bold: acc.every((l) => l.bold),
       italic: acc.every((l) => l.italic),
     });
@@ -447,68 +466,64 @@ export function buildStructuredParagraphs(lines: readonly LayoutLine[]): Structu
   return out;
 }
 
-/**
- * Clusters horizontal spans across rows into rectangular tabular cells for Excel / CSV.
- */
-export function extractTabularRowsAndColumns(
+interface RawCellSpan {
+  readonly x: number;
+  readonly right: number;
+  readonly text: string;
+}
+
+function splitLineIntoCellSpans(line: LayoutLine): RawCellSpan[] {
+  const cells: RawCellSpan[] = [];
+  let currentText = '';
+  let currentX = line.runs[0]?.leftPt ?? line.leftPt;
+  let prevRight = currentX;
+
+  for (let i = 0; i < line.runs.length; i++) {
+    const r = line.runs[i];
+    const clean = sanitizeXmlText(r.text);
+    if (!clean) continue;
+
+    if (i === 0) {
+      currentText = clean;
+      currentX = r.leftPt;
+      prevRight = r.leftPt + r.widthPt;
+      continue;
+    }
+
+    const gap = r.leftPt - prevRight;
+    const cellSplitThreshold = Math.max(12, r.fontSizePt * 1.3);
+    if (gap >= cellSplitThreshold) {
+      const finalized = currentText.trim();
+      if (finalized) {
+        cells.push({ x: currentX, right: prevRight, text: finalized });
+      }
+      currentText = clean;
+      currentX = r.leftPt;
+    } else {
+      if (gap > Math.max(1.5, r.fontSizePt * 0.2) && !currentText.endsWith(' ') && !clean.startsWith(' ')) {
+        currentText += ' ';
+      }
+      currentText += clean;
+    }
+    prevRight = Math.max(prevRight, r.leftPt + r.widthPt);
+  }
+
+  const tail = currentText.trim();
+  if (tail) {
+    cells.push({ x: currentX, right: prevRight, text: tail });
+  }
+  return cells;
+}
+
+function clusterSpansIntoGrid(
+  rowCells: readonly (readonly RawCellSpan[])[],
   lines: readonly LayoutLine[]
-): { readonly rows: string[][]; readonly columnCount: number } {
-  if (lines.length === 0) return { rows: [], columnCount: 0 };
-
-  interface RawCell {
-    readonly x: number;
-    readonly text: string;
-  }
-
-  const rowCells: RawCell[][] = [];
+): { readonly rows: string[][]; readonly columnCount: number; readonly columnWidthsPct: number[] } {
   const columnAnchorCandidates: number[] = [];
-
-  for (const line of lines) {
-    const cells: RawCell[] = [];
-    let currentText = '';
-    let currentX = line.runs[0]?.leftPt ?? line.leftPt;
-    let prevRight = currentX;
-
-    for (let i = 0; i < line.runs.length; i++) {
-      const r = line.runs[i];
-      const clean = sanitizeXmlText(r.text);
-      if (!clean) continue;
-
-      if (i === 0) {
-        currentText = clean;
-        currentX = r.leftPt;
-        prevRight = r.leftPt + r.widthPt;
-        continue;
-      }
-
-      const gap = r.leftPt - prevRight;
-      const cellSplitThreshold = Math.max(12, r.fontSizePt * 1.3);
-      if (gap >= cellSplitThreshold) {
-        const finalized = currentText.trim();
-        if (finalized) {
-          cells.push({ x: currentX, text: finalized });
-          columnAnchorCandidates.push(currentX);
-        }
-        currentText = clean;
-        currentX = r.leftPt;
-      } else {
-        if (gap > Math.max(1.5, r.fontSizePt * 0.2) && !currentText.endsWith(' ') && !clean.startsWith(' ')) {
-          currentText += ' ';
-        }
-        currentText += clean;
-      }
-      prevRight = Math.max(prevRight, r.leftPt + r.widthPt);
-    }
-
-    const tail = currentText.trim();
-    if (tail) {
-      cells.push({ x: currentX, text: tail });
-      columnAnchorCandidates.push(currentX);
-    }
-    if (cells.length > 0) rowCells.push(cells);
+  for (const cells of rowCells) {
+    for (const c of cells) columnAnchorCandidates.push(c.x);
   }
 
-  // Cluster column anchor X coordinates within 20pt tolerance
   const sortedAnchors = [...columnAnchorCandidates].sort((a, b) => a - b);
   const columns: number[] = [];
   for (const x of sortedAnchors) {
@@ -522,10 +537,12 @@ export function extractTabularRowsAndColumns(
     return {
       rows: lines.map((l) => [l.text]),
       columnCount: 1,
+      columnWidthsPct: [100],
     };
   }
 
   const colCount = Math.min(32, columns.length);
+  const colMaxWidth = new Array<number>(colCount).fill(24);
   const grid = rowCells.map((cells) => {
     const row = new Array<string>(colCount).fill('');
     for (const cell of cells) {
@@ -538,12 +555,131 @@ export function extractTabularRowsAndColumns(
           bestIdx = c;
         }
       }
+      colMaxWidth[bestIdx] = Math.max(colMaxWidth[bestIdx], cell.right - cell.x + 12);
       row[bestIdx] = row[bestIdx] ? `${row[bestIdx]} ${cell.text}` : cell.text;
     }
     return row;
   });
 
-  return { rows: grid, columnCount: colCount };
+  const totalW = colMaxWidth.reduce((acc, w) => acc + w, 0) || 1;
+  const rawPct = colMaxWidth.map((w) => Math.max(8, Math.round((w / totalW) * 100)));
+  const pctSum = rawPct.reduce((a, b) => a + b, 0) || 100;
+  const normalizedPct = rawPct.map((p) => Math.max(6, Math.round((p / pctSum) * 100)));
+
+  return { rows: grid, columnCount: colCount, columnWidthsPct: normalizedPct };
+}
+
+/**
+ * Clusters horizontal spans across rows into rectangular tabular cells for Excel / CSV.
+ */
+export function extractTabularRowsAndColumns(
+  lines: readonly LayoutLine[]
+): { readonly rows: string[][]; readonly columnCount: number } {
+  if (lines.length === 0) return { rows: [], columnCount: 0 };
+
+  const rowCells: RawCellSpan[][] = [];
+  for (const line of lines) {
+    const cells = splitLineIntoCellSpans(line);
+    if (cells.length > 0) rowCells.push(cells);
+  }
+
+  const clustered = clusterSpansIntoGrid(rowCells, lines);
+  return { rows: clustered.rows, columnCount: clustered.columnCount };
+}
+
+/**
+ * Segments a page's lines into a mixed sequence of semantic paragraphs/headings
+ * and detected multi-row tabular regions so headings and prose are never swallowed
+ * into a giant single-page Word table.
+ */
+export function segmentPageIntoFlowBlocks(lines: readonly LayoutLine[]): FlowBlock[] {
+  if (lines.length === 0) return [];
+
+  const bodySize = median(
+    lines.map((l) => l.fontSizePt),
+    10.5
+  );
+  const lineSpans = lines.map((l) => splitLineIntoCellSpans(l));
+  const out: FlowBlock[] = [];
+  let proseAcc: LayoutLine[] = [];
+
+  const flushProse = () => {
+    if (proseAcc.length === 0) return;
+    out.push({
+      kind: 'paragraphs',
+      paragraphs: buildStructuredParagraphs(proseAcc),
+    });
+    proseAcc = [];
+  };
+
+  let i = 0;
+  while (i < lines.length) {
+    if (lineSpans[i].length < 2 || lines[i].fontSizePt >= bodySize * 1.3) {
+      proseAcc.push(lines[i]);
+      i += 1;
+      continue;
+    }
+
+    // Grow contiguous candidate table region
+    let end = i + 1;
+    while (end < lines.length) {
+      const prev = lines[end - 1];
+      const curr = lines[end];
+      const gap = curr.baselineYPt - prev.baselineYPt;
+      const maxGap = Math.max(18, prev.fontSizePt * 2.4);
+      const isHeading = curr.fontSizePt >= bodySize * 1.28 && curr.text.length <= 140;
+      if (gap > maxGap || isHeading) break;
+
+      if (lineSpans[end].length >= 2) {
+        end += 1;
+        continue;
+      }
+
+      // Allow single-cell wrapped continuation inside a table only if followed soon by another multi-cell row
+      const nextIsMultiCell =
+        end + 1 < lines.length &&
+        lineSpans[end + 1].length >= 2 &&
+        lines[end + 1].baselineYPt - curr.baselineYPt <= maxGap;
+      if (nextIsMultiCell) {
+        end += 1;
+        continue;
+      }
+      break;
+    }
+
+    const sliceLines = lines.slice(i, end);
+    const sliceSpans = lineSpans.slice(i, end);
+    const multiCellCount = sliceSpans.filter((s) => s.length >= 2).length;
+
+    if (multiCellCount >= 2 && multiCellCount / sliceLines.length >= 0.55) {
+      const grid = clusterSpansIntoGrid(sliceSpans, sliceLines);
+      if (grid.columnCount >= 2 && grid.rows.length >= 2) {
+        flushProse();
+        out.push({
+          kind: 'table',
+          rows: grid.rows,
+          columnCount: grid.columnCount,
+          columnWidthsPct: grid.columnWidthsPct,
+          fontFamily: sliceLines[0].fontFamily,
+          originalFontName: sliceLines[0].originalFontName,
+          fontSizePt: median(
+            sliceLines.map((l) => l.fontSizePt),
+            bodySize
+          ),
+          colorHex: sliceLines[0].colorHex,
+          firstRowBold: sliceLines[0].bold || multiCellCount >= 2,
+        });
+        i = end;
+        continue;
+      }
+    }
+
+    proseAcc.push(lines[i]);
+    i += 1;
+  }
+
+  flushProse();
+  return out;
 }
 
 export function analyzeExtractedPage(page: PdfPageExtractedContent): StructuredPageAnalysis {

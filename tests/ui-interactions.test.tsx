@@ -170,8 +170,8 @@ describe('UI interactions — Édition texte PDF & Zoom document sans zoom navig
     const textarea = host.querySelector('.interactive-layer .existing-text-box textarea') as HTMLTextAreaElement | null;
     expect(textarea).not.toBeNull();
     expect(textarea!.value).toBe('Contrat Initial');
-    expect(textBox!.style.fontFamily).toContain('g_d0_f1');
     expect(textBox!.style.fontFamily).toContain('Calibri');
+    expect(textBox!.style.fontFamily).not.toContain('g_d0_f1');
     expect(textBox!.style.textAlign).toBe('center');
     expect(textBox!.style.lineHeight).toBe('1.35');
 

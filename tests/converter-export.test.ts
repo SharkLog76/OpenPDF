@@ -8,6 +8,7 @@ import {
   escapeXml,
   extractTabularRowsAndColumns,
   sanitizeXmlText,
+  segmentPageIntoFlowBlocks,
   type PdfPageExtractedContent,
 } from '../src/domain/converter.ts';
 import type { RawTextRun } from '../src/domain/editor.ts';
@@ -232,5 +233,38 @@ describe('converter/pdf-export-formats — Analyse géométrique & Export Word/E
     expect(multiZip.isArchive).toBe(true);
     const imgZip = unzipSync(multiZip.bytes);
     expect(Object.keys(imgZip)).toEqual(['page-001.png', 'page-002.png']);
+  });
+
+  it('préserve les titres/paragraphes et segmente uniquement les tableaux en Word flowing-text', async () => {
+    const mixedPage: PdfPageExtractedContent = {
+      pageIndex: 0,
+      widthPt: 595,
+      heightPt: 842,
+      runs: [
+        { ...run('Devis Travaux Rénovation', 40, 60, 20, 260, true), originalFontName: 'TimesNewRomanPS-BoldMT' },
+        { ...run('Client : Maison Martin — Chantier Lot B', 40, 96, 11, 240, false), originalFontName: 'Calibri' },
+        run('Désignation', 40, 150, 10, 120, true),
+        run('Qté', 320, 150, 10, 30, true),
+        run('Total HT', 430, 150, 10, 60, true),
+        run('Carrelage grès cérame 60x60', 40, 172, 10, 180, false),
+        run('42', 320, 172, 10, 20, false),
+        run('1890.00', 430, 172, 10, 50, false),
+        run('Conditions générales : paiement à 30 jours.', 40, 235, 10.5, 240, false),
+      ],
+    };
+
+    const lines = buildStructuredLinesFromRuns(mixedPage.runs);
+    const blocks = segmentPageIntoFlowBlocks(lines);
+    expect(blocks.some((b) => b.kind === 'paragraphs')).toBe(true);
+    expect(blocks.some((b) => b.kind === 'table')).toBe(true);
+
+    const docxFlow = await exportPagesToDocx([mixedPage], 'Devis', 'flowing-text');
+    const zip = unzipSync(docxFlow.bytes);
+    const docXml = strFromU8(zip['word/document.xml']);
+    // Headings & paragraphs appear outside tables (not swallowed inside <w:tbl>)
+    expect(docXml).toContain('<w:tbl>');
+    expect(docXml).toContain('Devis Travaux Rénovation');
+    expect(docXml).toContain('Times New Roman');
+    expect(docXml).toContain('Conditions générales : paiement à 30 jours.');
   });
 });

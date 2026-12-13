@@ -39,6 +39,92 @@ export function normalizedRectToPdfPoints(
 
 export type PdfStandardFamily = 'Helvetica' | 'TimesRoman' | 'Courier';
 export type TextAlign = 'left' | 'center' | 'right';
+export type SystemFontBytesResolver = (
+  family: string,
+  bold: boolean,
+  italic: boolean
+) => Promise<Uint8Array | null>;
+
+const PDF_FONT_ALIAS_MAP: Record<string, string> = {
+  TimesNewRoman: 'Times New Roman',
+  CourierNew: 'Courier New',
+  SegoeUI: 'Segoe UI',
+  ComicSansMS: 'Comic Sans MS',
+  TrebuchetMS: 'Trebuchet MS',
+  HelveticaNeue: 'Helvetica Neue',
+  ArialMT: 'Arial',
+  LiberationSans: 'Arial',
+  LiberationSerif: 'Times New Roman',
+  LiberationMono: 'Courier New',
+  NimbusSans: 'Arial',
+  NimbusRoman: 'Times New Roman',
+  NimbusMono: 'Courier New',
+  DejaVuSans: 'DejaVu Sans',
+  DejaVuSerif: 'DejaVu Serif',
+  DejaVuSansMono: 'DejaVu Sans Mono',
+  NotoSans: 'Noto Sans',
+  NotoSerif: 'Noto Serif',
+  SegoePrint: 'Segoe Print',
+  SegoeScript: 'Segoe Script',
+  LucidaConsole: 'Lucida Console',
+  LucidaSans: 'Lucida Sans',
+  BookAntiqua: 'Book Antiqua',
+  CenturyGothic: 'Century Gothic',
+  FranklinGothic: 'Franklin Gothic',
+};
+
+/**
+ * Single canonical normalizer for PDF font names (strips 6-letter subset tags,
+ * PostScript/style suffixes like `-BoldMT`/`PSMT`/`PS`, and expands CamelCase families).
+ */
+export function normalizePdfFontName(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const trimmedRaw = raw.trim().replace(/^[A-Z]{6}\+/, '');
+  if (!trimmedRaw || /^g_d\d+_f\d+$/i.test(trimmedRaw)) {
+    return undefined;
+  }
+  let cleaned = trimmedRaw.replace(/_/g, ' ').trim();
+
+  let prev = '';
+  while (cleaned !== prev) {
+    prev = cleaned;
+    cleaned = cleaned
+      .replace(
+        /[-,](?:BoldItalic|BoldOblique|Bold|Italic|Oblique|Regular|Roman|Medium|SemiBold|Semibold|DemiBold|ExtraBold|Black|Light|Thin|Book|Normal|MT|PSMT|PS)$/i,
+        ''
+      )
+      .replace(/(?:PSMT|PS|MT)$/, '')
+      .replace(/[-,]?(?:BoldItalic|BoldOblique|Bold|Italic|Oblique)$/, '')
+      .replace(/[-,\s]+$/, '')
+      .trim();
+  }
+
+  if (!cleaned) return undefined;
+
+  const compact = cleaned.replace(/\s+/g, '');
+  const mapped = PDF_FONT_ALIAS_MAP[compact];
+  if (mapped) return mapped;
+
+  if (!cleaned.includes(' ') && /^[A-Za-z]+$/.test(cleaned)) {
+    return cleaned.replace(/([a-z])([A-Z])/g, '$1 $2');
+  }
+  return cleaned;
+}
+
+/**
+ * Resolves a normalized Office font family name for Word (.docx) and PowerPoint (.pptx).
+ */
+export function resolveOfficeFontFamily(family?: string): string {
+  if (!family) return 'Arial';
+  const normalized = normalizePdfFontName(family) ?? family.trim();
+  const lower = normalized.toLowerCase();
+  if (lower === 'helvetica') return 'Arial';
+  if (lower === 'timesroman') return 'Times New Roman';
+  if (lower === 'courier') return 'Courier New';
+  if (lower.includes('times') || lower.includes('serif')) return 'Times New Roman';
+  if (lower.includes('courier') || lower.includes('mono')) return 'Courier New';
+  return normalized || 'Arial';
+}
 
 export function buildCssFontStack(
   loadedFontFaceName: string | undefined,
@@ -54,8 +140,10 @@ export function buildCssFontStack(
     if (!parts.includes(quoted)) parts.push(quoted);
   };
 
-  pushSafe(loadedFontFaceName);
-  pushSafe(originalFontName);
+  // Prefer the real system/normalized font family FIRST so newly typed characters in
+  // `<textarea>` use full Unicode glyph coverage rather than subsetted PDF `@font-face` fonts.
+  const normalizedOriginal = normalizePdfFontName(originalFontName);
+  pushSafe(normalizedOriginal);
 
   switch (fallbackFamily) {
     case 'TimesRoman':
@@ -66,8 +154,13 @@ export function buildCssFontStack(
       break;
     case 'Helvetica':
     default:
-      parts.push('Helvetica', 'Arial', 'sans-serif');
+      parts.push('Arial', 'Helvetica', 'sans-serif');
       break;
+  }
+
+  if (!normalizedOriginal) {
+    // Keep loaded synthetic face only as a trailing fallback when no real font name existed
+    pushSafe(loadedFontFaceName);
   }
   return parts.join(', ');
 }

@@ -8,6 +8,7 @@ import { ADMISSION_LIMITS } from '../../contracts/schemas.ts';
 import type { DomainError } from '../../contracts/errors.ts';
 import {
   groupTextRunsIntoBlocks,
+  normalizePdfFontName,
   type ExistingTextBlock,
   type NormalizedRect,
   type PdfStandardFamily,
@@ -104,21 +105,6 @@ interface PdfJsFontObj {
   readonly isMonospace?: boolean;
   readonly fallbackName?: string;
   readonly systemFontInfo?: { readonly baseFontName?: string; readonly css?: string } | null;
-}
-
-function cleanPdfFontDisplayName(rawName: string | undefined): string | undefined {
-  if (!rawName) return undefined;
-  let cleaned = rawName.trim().replace(/^[A-Z]{6}\+/, '');
-  if (!cleaned || /^g_d\d+_f\d+$/i.test(cleaned)) return undefined;
-  cleaned = cleaned
-    .replace(/[-,](BoldItalic|BoldOblique|Bold|Italic|Oblique|Regular|Medium|Semibold|Light|Black|Heavy)$/i, '')
-    .replace(/(PSMT|PS|MT)$/i, '')
-    .trim();
-  if (!cleaned) return undefined;
-  if (/^TimesNewRoman$/i.test(cleaned)) return 'Times New Roman';
-  if (/^CourierNew$/i.test(cleaned)) return 'Courier New';
-  if (/^SegoeUI$/i.test(cleaned)) return 'Segoe UI';
-  return cleaned;
 }
 
 function clampCanvasScale(logicalWidth: number, logicalHeight: number, desiredMultiplier: number): number {
@@ -504,7 +490,8 @@ export class PdfJsDocumentHandle {
 
     const page = await this.doc.getPage(pageIndex + 1);
     const baseVp = page.getViewport({ scale: 1 });
-    const safeScale = clampCanvasScale(baseVp.width, baseVp.height, 1);
+    // Render at 2x (144 DPI capped safely) so thin font stems aren't washed out by 72 DPI antialiasing
+    const safeScale = clampCanvasScale(baseVp.width, baseVp.height, 2);
     const viewport = page.getViewport({ scale: safeScale });
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.floor(viewport.width));
@@ -574,18 +561,58 @@ export class PdfJsDocumentHandle {
     const bgG = parseInt(backgroundHex.slice(3, 5), 16);
     const bgB = parseInt(backgroundHex.slice(5, 7), 16);
 
-    // Find pixel inside box with maximum contrast from backgroundHex as foreground text color
-    let textColorHex = bgR * 0.299 + bgG * 0.587 + bgB * 0.114 < 128 ? '#ffffff' : '#0f172a';
-    let maxDist = 35; // Minimum contrast threshold
+    // Build a quantized histogram of foreground pixels contrasting against backgroundHex
+    // so antialiasing fringes or 1-pixel border noise never override true text ink color.
+    const defaultInk = bgR * 0.299 + bgG * 0.587 + bgB * 0.114 < 128 ? '#ffffff' : '#0f172a';
+    const fgBuckets = new Map<string, { count: number; sumR: number; sumG: number; sumB: number; maxDist: number }>();
+    let fallbackHex = defaultInk;
+    let fallbackMaxDist = 40;
+
     const imgData = ctx.getImageData(x0, y0, w, h).data;
-    for (let i = 0; i < imgData.length; i += 12) {
-      const r = imgData[i];
-      const g = imgData[i + 1];
-      const b = imgData[i + 2];
+    const totalPixels = Math.floor(imgData.length / 4);
+    const stride = totalPixels > 8000 ? 3 : 1;
+    for (let px = 0; px < totalPixels; px += stride) {
+      const idx = px * 4;
+      const r = imgData[idx];
+      const g = imgData[idx + 1];
+      const b = imgData[idx + 2];
       const dist = Math.hypot(r - bgR, g - bgG, b - bgB);
-      if (dist > maxDist) {
-        maxDist = dist;
-        textColorHex = toHex(r, g, b);
+      if (dist < 40) continue;
+
+      if (dist > fallbackMaxDist) {
+        fallbackMaxDist = dist;
+        fallbackHex = toHex(r, g, b);
+      }
+
+      // Quantize by 16 for stable color clustering across antialiased glyph stems
+      const kr = Math.min(255, Math.round(r / 16) * 16);
+      const kg = Math.min(255, Math.round(g / 16) * 16);
+      const kb = Math.min(255, Math.round(b / 16) * 16);
+      const key = `${kr},${kg},${kb}`;
+      const bucket = fgBuckets.get(key);
+      if (bucket) {
+        bucket.count += 1;
+        bucket.sumR += r;
+        bucket.sumG += g;
+        bucket.sumB += b;
+        bucket.maxDist = Math.max(bucket.maxDist, dist);
+      } else {
+        fgBuckets.set(key, { count: 1, sumR: r, sumG: g, sumB: b, maxDist: dist });
+      }
+    }
+
+    let textColorHex = fallbackHex;
+    let bestScore = -1;
+    for (const bucket of fgBuckets.values()) {
+      // Score combines pixel frequency and contrast so faint halos lose to solid glyph strokes
+      const score = bucket.count * Math.min(2.5, bucket.maxDist / 90);
+      if (score > bestScore) {
+        bestScore = score;
+        textColorHex = toHex(
+          Math.round(bucket.sumR / bucket.count),
+          Math.round(bucket.sumG / bucket.count),
+          Math.round(bucket.sumB / bucket.count)
+        );
       }
     }
 
@@ -667,7 +694,7 @@ export class PdfJsDocumentHandle {
         fontObj?.italic || /italic|oblique|slant/i.test(rawCombinedFont)
       );
 
-      const originalFontName = cleanPdfFontDisplayName(
+      const originalFontName = normalizePdfFontName(
         fontObj?.name ?? fontObj?.systemFontInfo?.baseFontName
       );
       const loadedFontFaceName =

@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { PDFDocument } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import { CommandLedger, createInitialEditorState } from '../src/application/ledger/CommandLedger.ts';
@@ -7,6 +8,7 @@ import {
   buildCssFontStack,
   groupTextRunsIntoBlocks,
   isExistingTextEditModified,
+  normalizePdfFontName,
   type ExistingTextEdit,
   type RawTextRun,
 } from '../src/domain/editor.ts';
@@ -427,11 +429,21 @@ describe('editor/pdf-modification — CommandLedger, Round-Trip & Page Ops', () 
     expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
   });
 
-  it('préserve la police d’origine, l’interligne, l’alignement et n’écrase pas un bloc cliqué sans modification', () => {
-    const cssStack = buildCssFontStack('g_d0_f1', 'Calibri', 'Helvetica');
-    expect(cssStack).toContain('"g_d0_f1"');
-    expect(cssStack).toContain('"Calibri"');
-    expect(cssStack).toContain('Arial');
+  it('normalise les polices PDF, privilégie la police réelle complète et compile les caractères Unicode sans échec', async () => {
+    expect(normalizePdfFontName('ABCDEE+TimesNewRomanPS-BoldMT')).toBe('Times New Roman');
+    expect(normalizePdfFontName('Calibri,Bold')).toBe('Calibri');
+    expect(normalizePdfFontName('SegoeUI-Semibold')).toBe('Segoe UI');
+    expect(normalizePdfFontName('LiberationSans')).toBe('Arial');
+    expect(normalizePdfFontName('g_d0_f1')).toBeUndefined();
+
+    // When originalFontName is known, prefer real system font and omit subsetted g_d0_f1
+    const cssStack = buildCssFontStack('g_d0_f1', 'TimesNewRomanPS-BoldMT', 'TimesRoman');
+    expect(cssStack.startsWith('"Times New Roman"')).toBe(true);
+    expect(cssStack).not.toContain('g_d0_f1');
+
+    // Without originalFontName, fallback includes g_d0_f1
+    const unknownStack = buildCssFontStack('g_d0_f1', undefined, 'Helvetica');
+    expect(unknownStack).toContain('"g_d0_f1"');
 
     const runs: RawTextRun[] = [
       {
@@ -494,5 +506,38 @@ describe('editor/pdf-modification — CommandLedger, Round-Trip & Page Ops', () 
     expect(isExistingTextEditModified(untouchedEdit)).toBe(false);
     expect(isExistingTextEditModified({ ...untouchedEdit, currentText: 'Texte modifié' })).toBe(true);
     expect(isExistingTextEditModified({ ...untouchedEdit, styleModified: true, bold: false })).toBe(true);
+
+    // Compile Unicode / narrow-nbsp / ligature text safely even without font bytes, AND with fontkit when TTF exists
+    const sampleBytes = await createSamplePdfBytes();
+    const ledger = new CommandLedger(createInitialEditorState(1));
+    const pageUid = ledger.currentState.pages[0].uid;
+    ledger.apply({
+      type: 'UPSERT_EXISTING_TEXT_EDIT',
+      previous: null,
+      next: {
+        ...untouchedEdit,
+        pageUid,
+        key: `${pageUid}:${blocks[0].id}`,
+        currentText: 'Total\u202F: 1\u00A0250 € — cœur ﬁnal ✓',
+      },
+    });
+
+    const fallbackCompile = await compileEditedPdf(sampleBytes, ledger.currentState);
+    expect(fallbackCompile.ok).toBe(true);
+
+    const candidateTtf = ['C:\\Windows\\Fonts\\arial.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'].find((p) =>
+      fs.existsSync(p)
+    );
+    if (candidateTtf) {
+      const ttfBytes = new Uint8Array(fs.readFileSync(candidateTtf));
+      const ttfCompile = await compileEditedPdf(sampleBytes, ledger.currentState, {
+        fontBytesResolver: async () => ttfBytes,
+      });
+      expect(ttfCompile.ok).toBe(true);
+      if (ttfCompile.ok) {
+        const reopened = await PDFDocument.load(ttfCompile.value);
+        expect(reopened.getPageCount()).toBe(1);
+      }
+    }
   });
 });

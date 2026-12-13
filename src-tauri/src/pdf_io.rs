@@ -273,8 +273,114 @@ where
     extract_launch_pdf_paths_with_cwd(args, None)
 }
 
+const MAX_FONT_BYTES_HARD_LIMIT: u64 = 24 * 1024 * 1024; // 24 MiB
+
+/// Maps normalized font family/style strictly to an allowlisted static Windows TrueType filename.
+/// Caller strings never reach filesystem path construction.
+pub fn resolve_allowlisted_windows_font_filename(
+    family: &str,
+    bold: bool,
+    italic: bool,
+) -> Option<&'static str> {
+    let key: String = family
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+
+    let (regular, bold_f, italic_f, bold_italic_f) = match key.as_str() {
+        "calibri" => ("calibri.ttf", "calibrib.ttf", "calibrii.ttf", "calibriz.ttf"),
+        "arial" | "helvetica" | "liberationsans" | "nimbussans" | "sansserif" => {
+            ("arial.ttf", "arialbd.ttf", "ariali.ttf", "arialbi.ttf")
+        }
+        "timesnewroman" | "timesroman" | "times" | "liberationserif" | "nimbusroman" | "serif" => {
+            ("times.ttf", "timesbd.ttf", "timesi.ttf", "timesbi.ttf")
+        }
+        "couriernew" | "courier" | "liberationmono" | "nimbusmono" | "monospace" => {
+            ("cour.ttf", "courbd.ttf", "couri.ttf", "courbi.ttf")
+        }
+        "segoeui" | "systemui" => ("segoeui.ttf", "segoeuib.ttf", "segoeuii.ttf", "segoeuiz.ttf"),
+        "georgia" => ("georgia.ttf", "georgiab.ttf", "georgiai.ttf", "georgiaz.ttf"),
+        "verdana" => ("verdana.ttf", "verdanab.ttf", "verdanai.ttf", "verdanaz.ttf"),
+        "tahoma" => ("tahoma.ttf", "tahomabd.ttf", "tahoma.ttf", "tahomabd.ttf"),
+        "trebuchetms" => ("trebuc.ttf", "trebucbd.ttf", "trebucit.ttf", "trebucbi.ttf"),
+        "consolas" => ("consola.ttf", "consolab.ttf", "consolai.ttf", "consolaz.ttf"),
+        _ => return None,
+    };
+
+    Some(match (bold, italic) {
+        (true, true) => bold_italic_f,
+        (true, false) => bold_f,
+        (false, true) => italic_f,
+        (false, false) => regular,
+    })
+}
+
+pub fn read_windows_font_bytes_impl(
+    family: &str,
+    bold: bool,
+    italic: bool,
+) -> Result<Option<Vec<u8>>, String> {
+    let Some(file_name) = resolve_allowlisted_windows_font_filename(family, bold, italic) else {
+        return Ok(None);
+    };
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = file_name;
+        return Ok(None);
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let sys_root = std::env::var_os("SystemRoot")
+            .or_else(|| std::env::var_os("WINDIR"))
+            .unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"));
+        let font_path = Path::new(&sys_root).join("Fonts").join(file_name);
+        if !font_path.exists() {
+            return Ok(None);
+        }
+        reject_symlink(&font_path)?;
+        let meta = fs::metadata(&font_path)
+            .map_err(|e| format!("ReadFailed:Impossible d'inspecter la police {}: {}", file_name, e))?;
+        if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_FONT_BYTES_HARD_LIMIT {
+            return Ok(None);
+        }
+        let f = File::open(&font_path)
+            .map_err(|e| format!("ReadFailed:Impossible d'ouvrir la police {}: {}", file_name, e))?;
+        let mut buf = Vec::with_capacity(meta.len() as usize);
+        f.take(MAX_FONT_BYTES_HARD_LIMIT + 1)
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("ReadFailed:Lecture police interrompue: {}", e))?;
+        Ok(Some(buf))
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn allowlisted_windows_fonts_reject_traversal_and_resolve_variants() {
+        assert_eq!(
+            super::resolve_allowlisted_windows_font_filename("Times New Roman", true, false),
+            Some("timesbd.ttf")
+        );
+        assert_eq!(
+            super::resolve_allowlisted_windows_font_filename("Calibri", false, true),
+            Some("calibrii.ttf")
+        );
+        assert_eq!(
+            super::resolve_allowlisted_windows_font_filename("Arial", true, true),
+            Some("arialbi.ttf")
+        );
+        assert_eq!(
+            super::resolve_allowlisted_windows_font_filename("..\\..\\Windows\\System32\\cmd.exe", false, false),
+            None
+        );
+        assert_eq!(
+            super::resolve_allowlisted_windows_font_filename("UnknownProprietaryFont", false, false),
+            None
+        );
+    }
     use super::*;
 
     fn temp_test_dir(tag: &str) -> std::path::PathBuf {

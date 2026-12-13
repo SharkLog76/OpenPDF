@@ -33,10 +33,12 @@ import {
   analyzeExtractedPage,
   extractPageLayoutBoxes,
   sanitizeXmlText,
+  segmentPageIntoFlowBlocks,
   type DocxExportMode,
   type PdfPageExtractedContent,
   type StructuredPageAnalysis,
 } from '../../domain/converter.ts';
+import { resolveOfficeFontFamily } from '../../domain/editor.ts';
 
 function cleanColorHex(colorHex?: string): string {
   if (!colorHex) return '000000';
@@ -47,17 +49,7 @@ function cleanColorHex(colorHex?: string): string {
   return '000000';
 }
 
-function resolveDocxFont(family?: string): string {
-  if (!family) return 'Arial';
-  const clean = family.trim();
-  const lower = clean.toLowerCase();
-  if (lower === 'helvetica') return 'Arial';
-  if (lower === 'timesroman') return 'Times New Roman';
-  if (lower === 'courier') return 'Courier New';
-  if (lower.includes('times') || lower.includes('serif')) return 'Times New Roman';
-  if (lower.includes('courier') || lower.includes('mono')) return 'Courier New';
-  return clean;
-}
+const resolveDocxFont = resolveOfficeFontFamily;
 
 function resolveDocxAlign(align?: 'left' | 'center' | 'right') {
   if (align === 'center') return AlignmentType.CENTER;
@@ -139,10 +131,15 @@ export async function exportPagesToDocx(
           const textClean = sanitizeXmlText(box.text);
           if (!textClean.trim()) continue;
 
-          const xTwips = Math.round(Math.max(0, box.leftPt) * 20);
+          const leftPt = Math.max(0, box.leftPt);
+          const xTwips = Math.round(leftPt * 20);
           const yTwips = Math.round(Math.max(0, box.topPt) * 20);
-          const wTwips = Math.round(Math.max(20, box.widthPt) * 20);
-          const hTwips = Math.round(Math.max(12, box.heightPt) * 20);
+          const slackWidthPt = Math.min(
+            Math.max(20, widthPt - leftPt),
+            Math.max(20, box.widthPt * 1.12 + 8)
+          );
+          const wTwips = Math.round(slackWidthPt * 20);
+          const hTwips = Math.round(Math.max(12, box.heightPt * 1.06 + 2) * 20);
           const fontName = resolveDocxFont(box.originalFontName || box.fontFamily);
           const fontSizeHalfPt = Math.round(Math.max(6, Math.min(72, box.fontSizePt)) * 2);
           const color = cleanColorHex(box.colorHex);
@@ -189,10 +186,15 @@ export async function exportPagesToDocx(
         for (const line of analysis.lines) {
           const textClean = sanitizeXmlText(line.text);
           if (!textClean.trim()) continue;
-          const xTwips = Math.round(Math.max(0, line.leftPt) * 20);
+          const leftPt = Math.max(0, line.leftPt);
+          const xTwips = Math.round(leftPt * 20);
           const yTwips = Math.round(Math.max(0, line.topPt) * 20);
-          const wTwips = Math.round(Math.max(20, line.widthPt) * 20);
-          const hTwips = Math.round(Math.max(12, line.heightPt) * 20);
+          const slackWidthPt = Math.min(
+            Math.max(20, widthPt - leftPt),
+            Math.max(20, line.widthPt * 1.12 + 8)
+          );
+          const wTwips = Math.round(slackWidthPt * 20);
+          const hTwips = Math.round(Math.max(12, line.heightPt * 1.06 + 2) * 20);
 
           sectionChildren.push(
             new Paragraph({
@@ -279,72 +281,84 @@ export async function exportPagesToDocx(
       children.push(new Paragraph({ children: [new PageBreak()] }));
     }
 
-    const looksTabular = analysis.columnCount >= 2 && analysis.tableRows.length >= 2;
-    if (looksTabular) {
+    if (analysis.hasText) {
+      const flowBlocks = segmentPageIntoFlowBlocks(analysis.lines);
       const cellBorder = { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' };
-      const table = new Table({
-        width: { size: 100, type: WidthType.PERCENTAGE },
-        borders: {
-          top: cellBorder,
-          bottom: cellBorder,
-          left: cellBorder,
-          right: cellBorder,
-          insideHorizontal: cellBorder,
-          insideVertical: cellBorder,
-        },
-        rows: analysis.tableRows.map(
-          (row, rIdx) =>
-            new TableRow({
-              children: row.map(
-                (cellText) =>
-                  new TableCell({
-                    children: [
-                      new Paragraph({
-                        spacing: { before: 40, after: 40 },
+
+      for (const block of flowBlocks) {
+        if (block.kind === 'table') {
+          const tableSizeHalfPt = Math.round(Math.min(32, Math.max(16, block.fontSizePt * 2)));
+          const tableFont = resolveDocxFont(block.originalFontName || block.fontFamily);
+          const tableColor = cleanColorHex(block.colorHex);
+          const table = new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            borders: {
+              top: cellBorder,
+              bottom: cellBorder,
+              left: cellBorder,
+              right: cellBorder,
+              insideHorizontal: cellBorder,
+              insideVertical: cellBorder,
+            },
+            rows: block.rows.map(
+              (row, rIdx) =>
+                new TableRow({
+                  children: row.map(
+                    (cellText, cIdx) =>
+                      new TableCell({
+                        width: {
+                          size: block.columnWidthsPct[cIdx] ?? Math.round(100 / Math.max(1, block.columnCount)),
+                          type: WidthType.PERCENTAGE,
+                        },
                         children: [
-                          new TextRun({
-                            text: sanitizeXmlText(cellText),
-                            font: resolveDocxFont(
-                              analysis.lines[rIdx]?.originalFontName || analysis.lines[rIdx]?.fontFamily
-                            ),
-                            bold: rIdx === 0,
-                            size: 20,
+                          new Paragraph({
+                            spacing: { before: 40, after: 40 },
+                            children: [
+                              new TextRun({
+                                text: sanitizeXmlText(cellText),
+                                font: tableFont,
+                                bold: rIdx === 0 && block.firstRowBold,
+                                size: tableSizeHalfPt,
+                                color: tableColor,
+                              }),
+                            ],
                           }),
                         ],
-                      }),
-                    ],
-                  })
-              ),
-            })
-        ),
-      });
-      children.push(table);
-    } else if (analysis.hasText) {
-      for (const para of analysis.paragraphs) {
-        const heading =
-          para.headingLevel === 1
-            ? HeadingLevel.HEADING_1
-            : para.headingLevel === 2
-              ? HeadingLevel.HEADING_2
-              : para.headingLevel === 3
-                ? HeadingLevel.HEADING_3
-                : undefined;
+                      })
+                  ),
+                })
+            ),
+          });
+          children.push(table);
+        } else {
+          for (const para of block.paragraphs) {
+            const heading =
+              para.headingLevel === 1
+                ? HeadingLevel.HEADING_1
+                : para.headingLevel === 2
+                  ? HeadingLevel.HEADING_2
+                  : para.headingLevel === 3
+                    ? HeadingLevel.HEADING_3
+                    : undefined;
 
-        children.push(
-          new Paragraph({
-            heading,
-            spacing: { after: 140 },
-            children: [
-              new TextRun({
-                text: sanitizeXmlText(para.text),
-                font: resolveDocxFont(para.originalFontName || para.fontFamily),
-                bold: para.bold || para.headingLevel > 0,
-                italics: para.italic,
-                size: Math.round(Math.min(48, Math.max(16, para.fontSizePt * 2))),
-              }),
-            ],
-          })
-        );
+            children.push(
+              new Paragraph({
+                heading,
+                spacing: { after: 140 },
+                children: [
+                  new TextRun({
+                    text: sanitizeXmlText(para.text),
+                    font: resolveDocxFont(para.originalFontName || para.fontFamily),
+                    bold: para.bold || para.headingLevel > 0,
+                    italics: para.italic,
+                    size: Math.round(Math.min(48, Math.max(16, para.fontSizePt * 2))),
+                    color: cleanColorHex(para.colorHex),
+                  }),
+                ],
+              })
+            );
+          }
+        }
       }
     }
 

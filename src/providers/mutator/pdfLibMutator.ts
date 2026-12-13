@@ -2,6 +2,7 @@
  * PDF-Lib Structural Mutator Provider (Encapsulates pdf-lib behind Domain & Contracts).
  * Compiles full non-destructive EditorDocumentState + Visual Signatures into validated PDF bytes.
  */
+import fontkit from '@pdf-lib/fontkit';
 import {
   PDFDocument,
   PDFName,
@@ -16,12 +17,14 @@ import { ADMISSION_LIMITS, parsePageRangeExpression, sanitizeSafeLinkUrl } from 
 import type { DomainError } from '../../contracts/errors.ts';
 import {
   isExistingTextEditModified,
+  normalizePdfFontName,
   normalizedRectToPdfPoints,
   type AcroFormFieldDescriptor,
   type EditorDocumentState,
   type NormalizedRect,
   type PageTransformState,
   type PdfStandardFamily,
+  type SystemFontBytesResolver,
   type WhiteoutRectItem,
 } from '../../domain/editor.ts';
 
@@ -243,10 +246,46 @@ export async function extractPdfPageRange(
 
 export interface CompileExportOptions {
   readonly flattenForms?: boolean;
+  readonly fontBytesResolver?: SystemFontBytesResolver;
   readonly visualSignatures?: readonly {
     readonly placement: SignaturePlacement;
     readonly asset: VisualSignatureAsset;
   }[];
+}
+
+interface ResolvedPdfFont {
+  readonly font: PDFFont;
+  readonly isUnicode: boolean;
+}
+
+function prepareTextForPdfFont(font: PDFFont, rawText: string, isUnicode: boolean): string {
+  if (isUnicode) return rawText;
+  const normalized = rawText
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[\u00A0\u202F\u2009]/g, ' ')
+    .replace(/\u2212/g, '-')
+    .replace(/\uFB01/g, 'fi')
+    .replace(/\uFB02/g, 'fl')
+    .replace(/✓|✔/g, 'v')
+    .replace(/→/g, '->')
+    .replace(/≥/g, '>=')
+    .replace(/≤/g, '<=');
+
+  try {
+    font.encodeText(normalized);
+    return normalized;
+  } catch {
+    let out = '';
+    for (const ch of normalized) {
+      try {
+        font.encodeText(ch);
+        out += ch;
+      } catch {
+        out += '?';
+      }
+    }
+    return out;
+  }
 }
 
 /**
@@ -359,18 +398,46 @@ export async function compileEditedPdf(
       // Document may not have an AcroForm
     }
 
-    const fontCache = new Map<string, PDFFont>();
+    let fontkitRegistered = false;
+    const fontCache = new Map<string, ResolvedPdfFont>();
     const getFont = async (
       family: PdfStandardFamily,
       bold: boolean = false,
-      italic: boolean = false
-    ): Promise<PDFFont> => {
-      const key = `${family}:${bold ? 'B' : ''}${italic ? 'I' : ''}`;
-      const existing = fontCache.get(key);
+      italic: boolean = false,
+      originalFontName?: string
+    ): Promise<ResolvedPdfFont> => {
+      const preferredFamily = normalizePdfFontName(originalFontName) ?? family;
+      const cacheKey = `${preferredFamily.toLowerCase()}:${family}:${bold ? 'B' : ''}${italic ? 'I' : ''}`;
+      const existing = fontCache.get(cacheKey);
       if (existing) return existing;
-      const embedded = await targetDoc.embedFont(resolveStandardFontEnum(family, bold, italic));
-      fontCache.set(key, embedded);
-      return embedded;
+
+      if (options.fontBytesResolver) {
+        const ttfBytes =
+          (await options.fontBytesResolver(preferredFamily, bold, italic).catch(() => null)) ??
+          (preferredFamily !== family
+            ? await options.fontBytesResolver(family, bold, italic).catch(() => null)
+            : null);
+
+        if (ttfBytes && ttfBytes.byteLength > 0) {
+          try {
+            if (!fontkitRegistered) {
+              targetDoc.registerFontkit(fontkit);
+              fontkitRegistered = true;
+            }
+            const embeddedTtf = await targetDoc.embedFont(ttfBytes, { subset: true });
+            const resolved: ResolvedPdfFont = { font: embeddedTtf, isUnicode: true };
+            fontCache.set(cacheKey, resolved);
+            return resolved;
+          } catch {
+            // Fall back safely to StandardFonts if custom font bytes cannot be subsetted
+          }
+        }
+      }
+
+      const embeddedStd = await targetDoc.embedFont(resolveStandardFontEnum(family, bold, italic));
+      const fallbackResolved: ResolvedPdfFont = { font: embeddedStd, isUnicode: false };
+      fontCache.set(cacheKey, fallbackResolved);
+      return fallbackResolved;
     };
 
     // 1. Optional Page Background tint (semi-transparent overlay or solid on blank pages)
@@ -411,12 +478,18 @@ export async function compileEditedPdf(
         });
         if (!ed.deleted && ed.currentText.length > 0 && !isCoveredByRedact(pIdx, ed.currentRect, editorState.whiteouts)) {
           const nextBox = normalizedRectToPdfPoints(ed.currentRect, pw, ph);
-          const font = await getFont(ed.fontFamily, ed.bold, ed.italic);
+          const { font, isUnicode } = await getFont(
+            ed.fontFamily,
+            ed.bold,
+            ed.italic,
+            ed.originalFontName
+          );
           const lineRatio = ed.lineHeightRatio ?? 1.2;
           const lineStep = ed.fontSizePt * lineRatio;
           const lines = ed.currentText.split('\n');
           let cursorY = Math.max(4, nextBox.y + nextBox.height - ed.fontSizePt * 0.9);
-          for (const line of lines) {
+          for (const rawLine of lines) {
+            const line = prepareTextForPdfFont(font, rawLine, isUnicode);
             const lineW = font.widthOfTextAtSize(line, ed.fontSizePt);
             let drawX = nextBox.x;
             if (ed.align === 'center') drawX = nextBox.x + Math.max(0, (nextBox.width - lineW) / 2);
@@ -428,7 +501,7 @@ export async function compileEditedPdf(
               size: ed.fontSizePt,
               font,
               color: hexToRgbColor(ed.colorHex),
-              maxWidth: Math.max(30, nextBox.width + 8),
+              maxWidth: Math.max(30, nextBox.width + 12),
               lineHeight: lineStep,
             });
             cursorY -= lineStep;
@@ -514,8 +587,9 @@ export async function compileEditedPdf(
           borderWidth: 1,
         });
         if (ann.noteText) {
-          const font = await getFont('Helvetica');
-          page.drawText(ann.noteText, {
+          const { font, isUnicode } = await getFont('Helvetica');
+          const safeNote = prepareTextForPdfFont(font, ann.noteText, isUnicode);
+          page.drawText(safeNote, {
             x: box.x + 6,
             y: box.y + Math.max(48, box.height) - 16,
             size: 9.5,
@@ -546,10 +620,11 @@ export async function compileEditedPdf(
       if (isCoveredByRedact(txt.pageIndex, txt.rect, editorState.whiteouts)) continue;
       const { width: pw, height: ph } = page.getSize();
       const box = normalizedRectToPdfPoints(txt.rect, pw, ph);
-      const font = await getFont(txt.fontFamily, Boolean(txt.bold), Boolean(txt.italic));
+      const { font, isUnicode } = await getFont(txt.fontFamily, Boolean(txt.bold), Boolean(txt.italic));
       const lines = txt.text.split('\n');
       let cursorY = box.y + box.height - txt.fontSizePt;
-      for (const line of lines) {
+      for (const rawLine of lines) {
+        const line = prepareTextForPdfFont(font, rawLine, isUnicode);
         const lineW = font.widthOfTextAtSize(line, txt.fontSizePt);
         let drawX = box.x;
         if (txt.align === 'center') drawX = box.x + Math.max(0, (box.width - lineW) / 2);
@@ -613,12 +688,13 @@ export async function compileEditedPdf(
     // 8. Watermark across all pages
     if (editorState.watermark?.enabled && editorState.watermark.text.trim()) {
       const wm = editorState.watermark;
-      const font = await getFont('Helvetica', true, false);
+      const { font, isUnicode } = await getFont('Helvetica', true, false);
+      const safeWm = prepareTextForPdfFont(font, wm.text, isUnicode);
       const color = hexToRgbColor(wm.colorHex);
       for (const page of pages) {
         const { width: pw, height: ph } = page.getSize();
-        const textW = font.widthOfTextAtSize(wm.text, wm.fontSizePt);
-        page.drawText(wm.text, {
+        const textW = font.widthOfTextAtSize(safeWm, wm.fontSizePt);
+        page.drawText(safeWm, {
           x: Math.max(20, (pw - textW * Math.cos((wm.angleDeg * Math.PI) / 180)) / 2),
           y: ph / 2,
           size: wm.fontSizePt,
@@ -633,7 +709,7 @@ export async function compileEditedPdf(
     // 9. Headers & Footers across all pages ({page}, {total}, {date})
     if (editorState.headerFooter?.enabled) {
       const hf = editorState.headerFooter;
-      const font = await getFont('Helvetica');
+      const { font, isUnicode } = await getFont('Helvetica');
       const color = hexToRgbColor(hf.colorHex);
       const todayStr = new Date().toISOString().slice(0, 10);
       const total = pages.length;
@@ -650,8 +726,9 @@ export async function compileEditedPdf(
         const marginX = 32;
 
         const drawSlot = (raw: string, y: number, align: 'left' | 'center' | 'right') => {
-          const txt = formatToken(raw, pNum).trim();
-          if (!txt) return;
+          const rawTxt = formatToken(raw, pNum).trim();
+          if (!rawTxt) return;
+          const txt = prepareTextForPdfFont(font, rawTxt, isUnicode);
           const tw = font.widthOfTextAtSize(txt, hf.fontSizePt);
           const x =
             align === 'left'
@@ -673,7 +750,7 @@ export async function compileEditedPdf(
 
     // 10. Visual signature placements
     if (options.visualSignatures && options.visualSignatures.length > 0) {
-      const helvetica = await getFont('Helvetica');
+      const { font: helvetica, isUnicode: helvUnicode } = await getFont('Helvetica');
       for (const { placement, asset } of options.visualSignatures) {
         const embeddedSig = await targetDoc.embedPng(asset.pngBytes);
         const targetPageIndices = placement.applyToAllPages
@@ -704,7 +781,11 @@ export async function compileEditedPdf(
               width: Math.max(10, box.width - 8),
               height: Math.max(10, box.height - metaHeight - 6),
             });
-            const labelText = `Signé par ${placement.metadata.signerName || 'Signataire'} · ${placement.metadata.signedAtIso.slice(0, 10)}`;
+            const labelText = prepareTextForPdfFont(
+              helvetica,
+              `Signé par ${placement.metadata.signerName || 'Signataire'} · ${placement.metadata.signedAtIso.slice(0, 10)}`,
+              helvUnicode
+            );
             page.drawText(labelText, {
               x: box.x + 4,
               y: box.y + 13,
@@ -714,7 +795,7 @@ export async function compileEditedPdf(
               maxWidth: Math.max(20, box.width - 8),
             });
             if (placement.metadata.reason) {
-              page.drawText(placement.metadata.reason, {
+              page.drawText(prepareTextForPdfFont(helvetica, placement.metadata.reason, helvUnicode), {
                 x: box.x + 4,
                 y: box.y + 4,
                 size: 6,

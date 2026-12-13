@@ -22,6 +22,7 @@ Ce registre consigne chronologiquement l'ensemble des demandes utilisateurs exé
 | **REQ-20261207-03** | 2026-12-07 | Mise à niveau Tauri `2.13.0` / `glib 0.22.11` (résolution alerte sécurité Dependabot #1) et release v0.1.5 | COMPLÉTÉ | `282b46e` | `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `.github/dependabot.yml`, `package.json`, `src-tauri/tauri.conf.json`, `CHANGELOG.md`, `docs/governance/traceability-ledger.md` |
 | **REQ-20261207-04** | 2026-12-07 | Alignement des paquets NPM `@tauri-apps/*` sur `tauri 2.13.0` / `tauri-plugin-dialog 2.9.0` (correctif pipeline release) et release v0.1.6 | COMPLÉTÉ | `592e555` | `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`, `CHANGELOG.md`, `docs/governance/traceability-ledger.md` |
 | **REQ-20261213-01** | 2026-12-13 | Correction impression PDF (`Ctrl+P` / `@media print`), préservation polices & mise en forme + OCR local (`tesseract.js`), export Word/PPTX/HTML sans doublon et release v0.2.0 | COMPLÉTÉ | `bb913e1` | `vite.config.ts`, `src/domain/`, `src/providers/`, `src/application/`, `src/adapters/ui/`, `tests/`, `docs/`, `package.json`, `CHANGELOG.md`, `src-tauri/` |
+| **REQ-20261213-02** | 2026-12-13 | Mises à jour Dependabot (npm/security), refonte structurelle des exports Word/PPTX/HTML (tableaux + paragraphes mixtes), fidélité polices/TrueType à l'édition PDF (`@pdf-lib/fontkit`) et release `v0.2.1` | COMPLÉTÉ | `08beb62` | `package.json`, `package-lock.json`, `src/`, `src-tauri/`, `tests/`, `docs/`, `CHANGELOG.md` |
 
 ---
 
@@ -366,4 +367,26 @@ Ce registre consigne chronologiquement l'ensemble des demandes utilisateurs exé
 - **Résultat de Vérification** :
   - `npm.cmd test` (9 fichiers, 59 tests), `npm.cmd run build` (`tsc --noEmit && vite build`), `cargo test --manifest-path src-tauri/Cargo.toml` et `npx.cmd tauri build --no-bundle` validés après la dernière modification.
   - Release `v0.2.0` taguée et synchronisée vers `origin` (NAS) et `github`.
+- **Statut** : **COMPLÉTÉ**
+
+---
+
+### REQ-20261213-02 : Mises à jour Dependabot, qualité des exports Word/Office & fidélité polices TrueType
+- **Demandeur** : Utilisateur
+- **Date** : 13/12/2026 08:36
+- **Besoin** :
+  1. Appliquer l'ensemble des mises à jour Dependabot et correctifs `npm audit` (`node-forge`, `docx`, `lucide-react`, `fflate`, `vitest`, `vite`, `@vitejs/plugin-react`, `typescript`, `@tauri-apps/cli`, `@types/react`).
+  2. Corriger les défauts résiduels d'export (Word convertissant toute la page en tableau unique dès qu'une ligne contient 2 colonnes, cadrage/clipping des frames, couleur texte imprécise).
+  3. Corriger la perte de police et de mise en forme lors de la modification de texte PDF (nettoyage des noms de polices PDF `ArialMT`/`TimesNewRomanPS-BoldMT`, histogramme de couleur texte fidèle, suppression du décalage CSS/padding, et embarquement TrueType Unicode via `@pdf-lib/fontkit` + polices système Windows).
+- **Périmètre & Fichiers** :
+  - `package.json`, `package-lock.json`
+  - `src-tauri/src/pdf_io.rs`, `src-tauri/src/lib.rs`, `src/adapters/host/tauriBridge.ts`
+  - `src/domain/editor.ts`, `src/domain/converter.ts`, `src/providers/renderer/pdfJsRenderer.ts`, `src/providers/mutator/pdfLibMutator.ts`, `src/providers/converter/`
+  - `src/adapters/ui/components/PdfPageCanvas.tsx`, `tests/`, `docs/`
+- **Point de Restauration / Réversibilité** :
+  - Commit de référence (`BASE_COMMIT`) : `08beb62`
+  - Commande de rollback si nécessaire : `git reset --hard 08beb62` (ou `git revert HEAD`)
+- **Résultat de Vérification** :
+  - `npm.cmd audit` (`0 vulnerabilities`), `npm.cmd test`, `npm.cmd run build`, `cargo test --manifest-path src-tauri/Cargo.toml` et `npx.cmd tauri build --no-bundle` validés après la dernière modification.
+  - Release `v0.2.1` taguée et synchronisée vers `origin` (NAS) et `github`.
 - **Statut** : **COMPLÉTÉ**

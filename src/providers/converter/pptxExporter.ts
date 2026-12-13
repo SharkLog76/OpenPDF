@@ -18,6 +18,7 @@ import {
   type PptxExportMode,
   type StructuredPageAnalysis,
 } from '../../domain/converter.ts';
+import { resolveOfficeFontFamily } from '../../domain/editor.ts';
 
 const EMU_PER_PT = 12700;
 
@@ -34,17 +35,7 @@ function cleanColorHex(colorHex?: string): string {
   return '0F172A';
 }
 
-function resolvePptxFont(family?: string): string {
-  if (!family) return 'Arial';
-  const clean = family.trim();
-  const lower = clean.toLowerCase();
-  if (lower === 'helvetica') return 'Arial';
-  if (lower === 'timesroman') return 'Times New Roman';
-  if (lower === 'courier') return 'Courier New';
-  if (lower.includes('times') || lower.includes('serif')) return 'Times New Roman';
-  if (lower.includes('courier') || lower.includes('mono')) return 'Courier New';
-  return clean;
-}
+const resolvePptxFont = resolveOfficeFontFamily;
 
 function buildThemeXml(): string {
   return (
@@ -282,8 +273,8 @@ export function exportPagesToPptx(
 
           const xEmu = Math.max(0, Math.round(box.leftPt * scaleX));
           const yEmu = Math.max(0, Math.round(box.topPt * scaleY));
-          const cxEmu = Math.min(slideW - xEmu, Math.max(91440, Math.round(box.widthPt * scaleX)));
-          const cyEmu = Math.min(slideH - yEmu, Math.max(91440, Math.round(box.heightPt * scaleY)));
+          const cxEmu = Math.min(slideW - xEmu, Math.max(91440, Math.round((box.widthPt * 1.12 + 8) * scaleX)));
+          const cyEmu = Math.min(slideH - yEmu, Math.max(91440, Math.round((box.heightPt * 1.06 + 2) * scaleY)));
 
           shapes.push(
             buildTextBoxXml(
@@ -308,8 +299,8 @@ export function exportPagesToPptx(
 
           const xEmu = Math.max(0, Math.round(line.leftPt * scaleX));
           const yEmu = Math.max(0, Math.round(line.topPt * scaleY));
-          const cxEmu = Math.min(slideW - xEmu, Math.max(91440, Math.round(line.widthPt * scaleX)));
-          const cyEmu = Math.min(slideH - yEmu, Math.max(91440, Math.round(line.heightPt * scaleY)));
+          const cxEmu = Math.min(slideW - xEmu, Math.max(91440, Math.round((line.widthPt * 1.12 + 8) * scaleX)));
+          const cyEmu = Math.min(slideH - yEmu, Math.max(91440, Math.round((line.heightPt * 1.06 + 2) * scaleY)));
 
           shapes.push(
             buildTextBoxXml(
