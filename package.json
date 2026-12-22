@@ -23,7 +23,7 @@
     "docx": "^9.16.2",
     "fflate": "^0.8.4",
     "lucide-react": "^1.91.0",
-    "node-forge": "^1.4.4",
+    "node-forge": "^1.4.5",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.1.1",
